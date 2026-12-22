@@ -164,13 +164,19 @@ data class BustEstimate(
     val usedBaseBet: Double,
     val isFallbackBase: Boolean,
     val bustRiskPercent: Double = 0.0,
-    val capped: Boolean = false
+    val capped: Boolean = false,
+    val nextBetAfterFirstLoss: Double = 0.0,
+    val totalRisked: Double = 0.0,
+    val bustOnLossNumber: Int = 1,
+    val progressionPreview: String = ""
 )
 
 /**
- * Simulates consecutive grey losses using the exact coin-rounded bet progression
+ * Simulates consecutive grey losses using exact BigDecimal coin-rounded bet progression
  * for the selected step multiple (matching DiceViewModel.doubleBet()).
- * Also computes the streak bust probability using the live game win chance.
+ * Example: bal=0.03, bet=0.01, 2× -> step 1: 0.01 (rem 0.02), step 2: 0.02 (rem 0.00),
+ * next bet 0.04 exceeds balance -> covers 2 losses, busts on loss #3.
+ * Also computes the streak bust probability from the live game win chance.
  */
 fun calculateGreyToBust(
     balance: Double,
@@ -180,51 +186,88 @@ fun calculateGreyToBust(
     winChancePercent: Double = 49.5,
     useMultiple: Boolean = true
 ): BustEstimate {
-    val unit = SupportedCoins.minUnit(coin)
+    val scale = coin.decimals.coerceIn(0, 12)
+    val unitBd = java.math.BigDecimal.ONE.movePointLeft(scale)
     val isFallback = currentBet <= 0.0
-    val safeFactor = stepFactor.coerceIn(1.01, 1000.0)
-    val precisionFactor = Math.pow(10.0, coin.decimals.toDouble())
-    fun roundCoin(v: Double): Double = Math.round(v * precisionFactor) / precisionFactor
+    val safeFactorBd = java.math.BigDecimal.valueOf(stepFactor.coerceIn(1.01, 1000.0))
 
-    val startBet = if (isFallback) unit else roundCoin(currentBet)
-    if (balance <= 0.0 || startBet <= 0.0) {
+    fun roundCoinBd(v: java.math.BigDecimal): java.math.BigDecimal =
+        v.setScale(scale, java.math.RoundingMode.HALF_UP)
+
+    fun formatStepBd(v: java.math.BigDecimal): String =
+        roundCoinBd(v).stripTrailingZeros().let {
+            if (it.compareTo(java.math.BigDecimal.ZERO) == 0) "0" else it.toPlainString()
+        }
+
+    val startBetBd = if (isFallback) unitBd else roundCoinBd(java.math.BigDecimal.valueOf(currentBet.coerceAtLeast(0.0)))
+    val balanceBd = java.math.BigDecimal.valueOf(balance.coerceAtLeast(0.0))
+
+    val firstNextBd = if (!useMultiple) {
+        startBetBd
+    } else {
+        val multiplied = roundCoinBd(startBetBd.multiply(safeFactorBd))
+        if (safeFactorBd > java.math.BigDecimal.ONE && multiplied.compareTo(startBetBd) <= 0) {
+            roundCoinBd(startBetBd.add(unitBd))
+        } else {
+            multiplied
+        }
+    }
+
+    if (balanceBd.compareTo(java.math.BigDecimal.ZERO) <= 0 || startBetBd.compareTo(java.math.BigDecimal.ZERO) <= 0) {
         return BustEstimate(
             greyCount = 0,
-            usedBaseBet = startBet.coerceAtLeast(0.0),
+            usedBaseBet = startBetBd.toDouble(),
             isFallbackBase = isFallback,
-            bustRiskPercent = 100.0
+            bustRiskPercent = 100.0,
+            nextBetAfterFirstLoss = firstNextBd.toDouble(),
+            totalRisked = 0.0,
+            bustOnLossNumber = 1,
+            progressionPreview = "${formatStepBd(startBetBd)} → ${formatStepBd(firstNextBd)}"
         )
     }
 
-    val eps = unit * 0.0001
     val maxSteps = 500
     val losses: Int
     val capped: Boolean
+    var totalRiskedBd = java.math.BigDecimal.ZERO
+    val previewSteps = mutableListOf<String>()
 
     if (!useMultiple) {
-        // Fixed bet calculation: bust on amount only
-        val rawCount = Math.floor((balance + eps) / startBet).toLong()
+        val rawCountBd = balanceBd.divideToIntegralValue(startBetBd)
+        val rawCount = runCatching { rawCountBd.longValueExact() }.getOrElse { Long.MAX_VALUE }
         capped = rawCount > maxSteps.toLong()
         losses = rawCount.coerceIn(0L, maxSteps.toLong()).toInt()
+        totalRiskedBd = startBetBd.multiply(java.math.BigDecimal.valueOf(losses.toLong()))
+        previewSteps.add(formatStepBd(startBetBd))
+        if (losses >= 2) previewSteps.add(formatStepBd(startBetBd))
     } else {
-        var bet = startBet
-        var remaining = balance
+        var betBd = startBetBd
+        var remainingBd = balanceBd
         var count = 0
-        while (count < maxSteps && remaining + eps >= bet && bet > 0.0) {
-            remaining = (remaining - bet).coerceAtLeast(0.0)
+        while (count < maxSteps && remainingBd.compareTo(betBd) >= 0 && betBd.compareTo(java.math.BigDecimal.ZERO) > 0) {
+            if (previewSteps.size < 3) previewSteps.add(formatStepBd(betBd))
+            remainingBd = remainingBd.subtract(betBd)
+            totalRiskedBd = totalRiskedBd.add(betBd)
             count += 1
-            val multiplied = roundCoin(bet * safeFactor)
-            bet = if (safeFactor > 1.0 && multiplied <= bet) {
-                roundCoin(bet + unit)
+            val multiplied = roundCoinBd(betBd.multiply(safeFactorBd))
+            betBd = if (safeFactorBd > java.math.BigDecimal.ONE && multiplied.compareTo(betBd) <= 0) {
+                roundCoinBd(betBd.add(unitBd))
             } else {
                 multiplied
             }
+        }
+        if (previewSteps.isEmpty()) {
+            previewSteps.add(formatStepBd(startBetBd))
+            previewSteps.add(formatStepBd(firstNextBd))
+        } else if (previewSteps.size == 1) {
+            previewSteps.add(formatStepBd(betBd))
         }
         losses = count
         capped = count >= maxSteps
     }
 
-    val lossProb = ((100.0 - winChancePercent) / 100.0).coerceIn(0.0, 1.0)
+    val clampedWinChance = winChancePercent.coerceIn(0.01, 99.99)
+    val lossProb = ((100.0 - clampedWinChance) / 100.0).coerceIn(0.0, 1.0)
     val riskPct = when {
         losses == 0 -> 100.0
         capped -> 0.0
@@ -233,10 +276,14 @@ fun calculateGreyToBust(
 
     return BustEstimate(
         greyCount = losses,
-        usedBaseBet = startBet,
+        usedBaseBet = startBetBd.toDouble(),
         isFallbackBase = isFallback,
         bustRiskPercent = riskPct,
-        capped = capped
+        capped = capped,
+        nextBetAfterFirstLoss = firstNextBd.toDouble(),
+        totalRisked = roundCoinBd(totalRiskedBd).toDouble(),
+        bustOnLossNumber = if (capped) maxSteps else losses + 1,
+        progressionPreview = previewSteps.joinToString(" → ")
     )
 }
 

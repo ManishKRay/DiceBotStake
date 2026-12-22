@@ -339,7 +339,7 @@ fun FloatingSuggestionOverlay(
             )
         }
 
-        // Row 3: Starting bet & bust risk | Busted in next ___ grey
+        // Row 3: Exact progression & bust risk | Covers / Busts on #___
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -348,18 +348,18 @@ fun FloatingSuggestionOverlay(
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Text(
-                text = "Bet $baseText • Risk $riskText",
+                text = "${bust.progressionPreview} • Risk $riskText",
                 color = StakeTextMuted,
                 fontFamily = InterFontFamily,
                 fontWeight = FontWeight.Medium,
-                fontSize = 10.5.sp,
+                fontSize = 10.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 style = TextStyle(fontFeatureSettings = "tnum"),
                 modifier = Modifier.weight(1f, fill = false)
             )
 
-            Spacer(modifier = Modifier.width(8.dp))
+            Spacer(modifier = Modifier.width(6.dp))
 
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -370,14 +370,14 @@ fun FloatingSuggestionOverlay(
                     color = StakeTextSecondary,
                     fontFamily = InterFontFamily,
                     fontWeight = FontWeight.Medium,
-                    fontSize = 11.sp
+                    fontSize = 10.5.sp
                 )
                 Text(
-                    text = "$bustText grey",
+                    text = if (bust.capped) "500+" else "$bustText (#${bust.bustOnLossNumber})",
                     color = bustColor,
                     fontFamily = InterFontFamily,
                     fontWeight = FontWeight.Bold,
-                    fontSize = 11.5.sp,
+                    fontSize = 11.sp,
                     style = TextStyle(fontFeatureSettings = "tnum"),
                     modifier = Modifier.testTag("grey_streak_bust_value")
                 )

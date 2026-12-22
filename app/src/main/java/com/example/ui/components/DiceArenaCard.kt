@@ -2,7 +2,9 @@ package com.example.ui.components
 
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -93,6 +95,7 @@ fun DiceArenaCard(
     winChanceText: String,
     customMultiplierOverride: Boolean,
     animationsEnabled: Boolean,
+    instantBet: Boolean = false,
     isAutoRunning: Boolean,
     onSliderChange: (Float) -> Unit,
     onToggleCondition: () -> Unit,
@@ -155,12 +158,17 @@ fun DiceArenaCard(
             val totalWidth = maxWidth
             val trackHorizontalPad = 18.dp
             val usableWidth = (totalWidth - trackHorizontalPad * 2).coerceAtLeast(1.dp)
+            val animateDie = animationsEnabled && !instantBet
             val rollFraction by animateFloatAsState(
                 targetValue = ((lastRoll?.roll ?: target) / 100.0).toFloat().coerceIn(0f, 1f),
-                animationSpec = spring(
-                    dampingRatio = Spring.DampingRatioMediumBouncy,
-                    stiffness = if (animationsEnabled) Spring.StiffnessMediumLow else Spring.StiffnessHigh
-                ),
+                animationSpec = if (animateDie) {
+                    spring(
+                        dampingRatio = Spring.DampingRatioMediumBouncy,
+                        stiffness = if (isAutoRunning) Spring.StiffnessMedium else Spring.StiffnessMediumLow
+                    )
+                } else {
+                    snap()
+                },
                 label = "dice_pos"
             )
 
@@ -224,8 +232,8 @@ fun DiceArenaCard(
                 // Floating 3D white isometric die overlapping ticks & top edge of slider (Screenshot 2!)
                 androidx.compose.animation.AnimatedVisibility(
                     visible = lastRoll != null,
-                    enter = fadeIn() + scaleIn(initialScale = 0.72f),
-                    exit = fadeOut(),
+                    enter = if (animateDie) fadeIn(tween(140)) + scaleIn(initialScale = 0.72f, animationSpec = tween(160)) else fadeIn(snap()),
+                    exit = if (animateDie) fadeOut(tween(100)) else fadeOut(snap()),
                     modifier = Modifier
                         .align(Alignment.TopStart)
                         .offset {

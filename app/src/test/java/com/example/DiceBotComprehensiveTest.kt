@@ -5,7 +5,9 @@ import android.app.Notification
 import android.content.Intent
 import androidx.core.content.ContextCompat
 import androidx.test.core.app.ApplicationProvider
+import com.example.audio.SoundEffectsPlayer
 import com.example.data.SettingsRepository
+import com.example.data.StakeApiClient
 import com.example.model.AutoBetConfig
 import com.example.model.BetMode
 import com.example.model.BotStrategy
@@ -51,7 +53,74 @@ class DiceBotComprehensiveTest {
         assertEquals("DiceBotStake", app.getString(R.string.app_name))
         assertNotNull(ContextCompat.getDrawable(app, R.drawable.dicebot_logo))
         assertNotNull(ContextCompat.getDrawable(app, R.drawable.ic_stat_dicebot))
+        assertNotNull(ContextCompat.getDrawable(app, R.drawable.ic_stat_dot))
         assertNotNull(ContextCompat.getDrawable(app, R.drawable.ic_stat_transparent))
+        assertNotNull(ContextCompat.getDrawable(app, R.drawable.bg_notif_stop_btn))
+    }
+
+    @Test
+    fun `calculateGreyToBust matches exact 0_01 and 2x progression without float drift`() {
+        val bust = calculateGreyToBust(
+            balance = 0.03,
+            currentBet = 0.01,
+            stepFactor = 2.0,
+            coin = SupportedCoins.INR,
+            winChancePercent = 49.5,
+            useMultiple = true
+        )
+        assertEquals(2, bust.greyCount) // 0.01 + 0.02 = 0.03 exact!
+        assertEquals(3, bust.bustOnLossNumber) // next bet 0.04 exceeds balance -> busts on #3
+        assertEquals(0.02, bust.nextBetAfterFirstLoss, 0.00001)
+        assertEquals(0.03, bust.totalRisked, 0.00001)
+        assertEquals("0.01 → 0.02", bust.progressionPreview)
+        val expectedRisk = Math.pow((100.0 - 49.5) / 100.0, 2.0) * 100.0
+        assertEquals(expectedRisk, bust.bustRiskPercent, 0.001)
+
+        // Verify changing 2x button to 1.5x recalculates bust steps accurately
+        val bust15x = calculateGreyToBust(
+            balance = 0.10,
+            currentBet = 0.01,
+            stepFactor = 1.5,
+            coin = SupportedCoins.INR,
+            winChancePercent = 49.5,
+            useMultiple = true
+        )
+        // Steps with HALF_UP rounding: 0.01 (rem 0.09) -> 0.02 (rem 0.07) -> 0.03 (rem 0.04); next 0.05 > 0.04
+        assertEquals(3, bust15x.greyCount)
+        assertEquals(4, bust15x.bustOnLossNumber)
+        assertEquals("0.01 → 0.02 → 0.03", bust15x.progressionPreview)
+    }
+
+    @Test
+    fun `StakeApiClient normalizes stake_jp and serializes plain decimal diceRoll JSON`() {
+        assertEquals("stake.jp", StakeApiClient.normalizeHost(" https://STAKE.JP/casino/games/dice?tab=all "))
+        val endpoints = StakeApiClient.candidateEndpoints("stake.jp")
+        assertTrue(endpoints.contains("https://stake.jp/_api/graphql"))
+        assertTrue(endpoints.contains("https://api.stake.jp/graphql"))
+
+        val json = StakeApiClient.buildDiceRollPayloadJson(
+            operationName = "DiceRoll",
+            query = "mutation DiceRoll { diceRoll { id } }",
+            amount = 0.00000001,
+            amountDecimals = 8,
+            target = 50.5,
+            condition = RollCondition.OVER,
+            currencyApiCode = "BTC",
+            identifier = "abc123"
+        )
+        assertTrue(json.contains("\"amount\":0.00000001"))
+        assertFalse(json.contains("E-"))
+        assertTrue(json.contains("\"target\":50.5"))
+        assertTrue(json.contains("\"currency\":\"btc\""))
+    }
+
+    @Test
+    fun `SoundEffectsPlayer handles win, loss, and streak alert safely on JVM`() {
+        SoundEffectsPlayer.playRollResult(isWin = true, volume = 0.0f)
+        SoundEffectsPlayer.playRollResult(isWin = false, volume = 0.0f)
+        SoundEffectsPlayer.playRollResult(isWin = true, volume = 0.6f)
+        SoundEffectsPlayer.playRollResult(isWin = false, volume = 0.6f)
+        SoundEffectsPlayer.playStreakAlert(volume = 0.9f)
     }
 
     @Test
@@ -284,10 +353,11 @@ class DiceBotComprehensiveTest {
         val notifOn = BackgroundBotService.buildStatsNotification(app, payloadWithIcon)
         assertEquals(Notification.VISIBILITY_PUBLIC, notifOn.visibility)
         assertEquals(BackgroundBotService.CHANNEL_ID, notifOn.channelId)
-        assertEquals(R.drawable.ic_stat_dicebot, notifOn.smallIcon.resId)
+        assertEquals(R.drawable.ic_stat_dot, notifOn.smallIcon.resId)
         assertEquals("DiceBotStake • +12.50 INR", notifOn.extras.getString(Notification.EXTRA_TITLE))
-        assertTrue(notifOn.extras.getString(Notification.EXTRA_TEXT).orEmpty().contains("14W / 9L"))
-        assertNotNull(notifOn.extras.get(Notification.EXTRA_PICTURE))
+        assertTrue(notifOn.extras.getString(Notification.EXTRA_TEXT).orEmpty().contains("14W/9L"))
+        assertNotNull(notifOn.contentView)
+        assertNotNull(notifOn.bigContentView)
         assertEquals(1, notifOn.actions?.size)
         assertEquals("Stop Autobet", notifOn.actions?.first()?.title?.toString())
 
@@ -297,6 +367,20 @@ class DiceBotComprehensiveTest {
         assertEquals(R.drawable.ic_stat_transparent, notifOff.smallIcon.resId)
         assertEquals(Notification.VISIBILITY_PUBLIC, notifOff.visibility)
         assertEquals("Stop Autobet", notifOff.actions?.first()?.title?.toString())
+
+        // Verify Grey Streak Alert posts on high-priority channel safely
+        BackgroundBotService.showGreyStreakNotification(
+            context = app,
+            streak = 5,
+            target = 5,
+            showStatusIcon = true
+        )
+        val mgr = app.getSystemService(android.app.NotificationManager::class.java)
+        val streakShadow = org.robolectric.Shadows.shadowOf(mgr)
+        val streakNotif = streakShadow.getNotification(BackgroundBotService.STREAK_NOTIFICATION_ID)
+        assertNotNull(streakNotif)
+        assertEquals(BackgroundBotService.STREAK_CHANNEL_ID, streakNotif.channelId)
+        assertEquals(Notification.VISIBILITY_PUBLIC, streakNotif.visibility)
 
         val roundTrip = BackgroundBotService.payloadFromIntent(
             Intent().apply {

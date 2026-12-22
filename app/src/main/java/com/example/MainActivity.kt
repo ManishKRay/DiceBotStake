@@ -1,9 +1,6 @@
 package com.example
 
 import android.Manifest
-import android.app.NotificationChannel
-import android.app.NotificationManager
-import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -12,7 +9,6 @@ import android.os.Build
 import android.os.Bundle
 import android.os.PowerManager
 import android.provider.Settings
-import androidx.core.app.NotificationCompat
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
@@ -52,7 +48,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -75,7 +70,6 @@ import com.example.model.BetMode
 import com.example.model.SupportedCoins
 import com.example.service.BackgroundBotService
 import com.example.service.BackgroundStatsPayload
-import kotlinx.coroutines.delay
 import com.example.ui.components.DiceArenaCard
 import com.example.ui.components.FloatingSuggestionOverlay
 import com.example.ui.components.LiveStatsCard
@@ -120,9 +114,7 @@ fun DiceBotApp(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
 
-    val isBgRunning by BackgroundBotService.isRunning.collectAsStateWithLifecycle()
     var askedBatteryExemption by remember { mutableStateOf(false) }
-    var lastNotifUpdateMs by remember { mutableLongStateOf(0L) }
     val lifecycleOwner = LocalLifecycleOwner.current
 
     // Auto-refresh balance whenever returning to the app
@@ -192,7 +184,6 @@ fun DiceBotApp(
 
     LaunchedEffect(state.isAutoRunning, state.settings.notifPanelEnabled) {
         if (state.isAutoRunning && state.settings.notifPanelEnabled) {
-            lastNotifUpdateMs = System.currentTimeMillis()
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                 ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
             ) {
@@ -210,35 +201,6 @@ fun DiceBotApp(
                     context.startActivity(intent)
                 }
             }
-        } else if (isBgRunning) {
-            BackgroundBotService.stop(context)
-        }
-    }
-
-    LaunchedEffect(state.consecutiveLosses, state.settings.suggestionStreakTarget, state.settings.notifPanelEnabled, state.settings.notifStatusIconEnabled) {
-        val target = state.settings.suggestionStreakTarget
-        if (state.settings.notifPanelEnabled && target > 0 && state.consecutiveLosses == target) {
-            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
-                ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
-            ) {
-                showGreyStreakNotification(
-                    context = context,
-                    streak = state.consecutiveLosses,
-                    showStatusIcon = state.settings.notifStatusIconEnabled
-                )
-            }
-        }
-    }
-
-    // Throttle live graph bitmap updates to avoid SystemUI notification rate-limiting on fast bets
-    LaunchedEffect(bgPayload, isBgRunning, state.isAutoRunning, state.settings.notifPanelEnabled) {
-        if (isBgRunning && state.isAutoRunning && state.settings.notifPanelEnabled) {
-            val elapsed = System.currentTimeMillis() - lastNotifUpdateMs
-            if (elapsed < 320L) {
-                delay(320L - elapsed)
-            }
-            lastNotifUpdateMs = System.currentTimeMillis()
-            BackgroundBotService.update(context, bgPayload)
         }
     }
 
@@ -258,7 +220,7 @@ fun DiceBotApp(
                 .widthIn(max = 520.dp)
                 .windowInsetsPadding(WindowInsets.statusBars)
         ) {
-            // Fixed Top Header (no "Stake" word, Balance Hide button, Drop-Down Coin selector!)
+            // Fixed Top Header: Left Current Streak | Middle Balance | Right Busted In + Login Icon
             StakeTopHeader(
                 activeCoin = state.activeCoin,
                 balance = state.activeBalance,
@@ -266,6 +228,13 @@ fun DiceBotApp(
                 balanceHidden = state.balanceHidden,
                 showCoinDropdown = state.showCoinDropdown,
                 isLiveConnected = state.apiConfig.isLiveMode && state.apiConfig.isConnected,
+                consecutiveLosses = state.consecutiveLosses,
+                maxConsecutiveLosses = state.maxConsecutiveLosses,
+                streakTarget = state.settings.suggestionStreakTarget,
+                betAmount = state.betAmount,
+                betStepFactor = state.settings.betStepFactor,
+                betStepEnabled = state.settings.betStepEnabled,
+                winChance = state.winChance,
                 onLogoClick = { viewModel.openSettingsSheet() },
                 onOpenCoinDropdown = { viewModel.openCoinDropdown() },
                 onDismissCoinDropdown = { viewModel.closeCoinDropdown() },
@@ -273,7 +242,8 @@ fun DiceBotApp(
                 onToggleBalanceHidden = viewModel::toggleBalanceHidden,
                 onWalletClick = { viewModel.openWalletSheet() },
                 onNotificationsClick = { viewModel.openNotificationsSheet() },
-                onProfileClick = { viewModel.openApiLoginSheet() }
+                onProfileClick = { viewModel.openApiLoginSheet() },
+                onStreakClick = { viewModel.toggleSuggestionOverlay() }
             )
 
             // Main single-screen content area + floating overlays
@@ -310,6 +280,7 @@ fun DiceBotApp(
                         winChanceText = state.winChanceText,
                         customMultiplierOverride = state.settings.customMultiplierOverride,
                         animationsEnabled = state.settings.animationsEnabled,
+                        instantBet = state.settings.instantBet,
                         isAutoRunning = state.isAutoRunning,
                         onSliderChange = viewModel::onSliderChanged,
                         onToggleCondition = viewModel::toggleRollCondition,
@@ -572,46 +543,4 @@ private fun isIgnoringBatteryOptimizations(context: Context): Boolean {
         val pm = context.getSystemService(Context.POWER_SERVICE) as PowerManager
         pm.isIgnoringBatteryOptimizations(context.packageName)
     }.getOrDefault(false)
-}
-
-private fun showGreyStreakNotification(
-    context: Context,
-    streak: Int,
-    showStatusIcon: Boolean = true
-) {
-    runCatching {
-        val mgr = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        val channelId = if (showStatusIcon) "ustake_streak_alert" else "ustake_streak_alert_quiet"
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val channel = NotificationChannel(
-                channelId,
-                if (showStatusIcon) "Grey Streak Alert" else "Grey Streak Alert (No Status Icon)",
-                if (showStatusIcon) NotificationManager.IMPORTANCE_HIGH else NotificationManager.IMPORTANCE_LOW
-            ).apply {
-                description = "Alerts when consecutive grey losses reach your target"
-                lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
-            }
-            mgr.createNotificationChannel(channel)
-        }
-        val openIntent = Intent(context, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-        }
-        val pending = PendingIntent.getActivity(
-            context,
-            2,
-            openIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-        val notification = NotificationCompat.Builder(context, channelId)
-            .setSmallIcon(if (showStatusIcon) R.drawable.ic_stat_dicebot else R.drawable.ic_stat_transparent)
-            .setColor(0xFF1475E1.toInt())
-            .setContentTitle("Grey Streak Alert")
-            .setContentText("$streak grey losses in a row!")
-            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-            .setPriority(if (showStatusIcon) NotificationCompat.PRIORITY_HIGH else NotificationCompat.PRIORITY_MIN)
-            .setAutoCancel(true)
-            .setContentIntent(pending)
-            .build()
-        mgr.notify(4205, notification)
-    }
 }

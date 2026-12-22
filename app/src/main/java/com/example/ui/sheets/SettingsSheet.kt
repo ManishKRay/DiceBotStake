@@ -376,11 +376,11 @@ fun SettingsBottomSheet(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "Bet $baseLabel • Risk $riskLabel",
+                            text = "${bustEstimate.progressionPreview} • Risk $riskLabel",
                             color = StakeTextMuted,
                             fontFamily = InterFontFamily,
                             fontWeight = FontWeight.Medium,
-                            fontSize = 11.sp,
+                            fontSize = 10.5.sp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             style = TextStyle(fontFeatureSettings = "tnum"),
@@ -392,18 +392,18 @@ fun SettingsBottomSheet(
                             horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             Text(
-                                text = "Busted in next",
+                                text = "Covers",
                                 color = StakeTextSecondary,
                                 fontFamily = InterFontFamily,
                                 fontWeight = FontWeight.Medium,
-                                fontSize = 11.5.sp
+                                fontSize = 11.sp
                             )
                             Text(
-                                text = "$bustCountText grey",
+                                text = if (bustEstimate.capped) "500+ grey" else "$bustCountText (bust #${bustEstimate.bustOnLossNumber})",
                                 color = bustAccent,
                                 fontFamily = InterFontFamily,
                                 fontWeight = FontWeight.Bold,
-                                fontSize = 12.5.sp,
+                                fontSize = 11.5.sp,
                                 style = TextStyle(fontFeatureSettings = "tnum"),
                                 modifier = Modifier.testTag("settings_bal_bust_value")
                             )

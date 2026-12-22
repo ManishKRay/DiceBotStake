@@ -8,6 +8,8 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
+import java.math.BigDecimal
+import java.math.RoundingMode
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 
@@ -28,91 +30,184 @@ data class StakeRemoteDiceRoll(
 class StakeApiClient {
 
     private val client = OkHttpClient.Builder()
-        .connectTimeout(12, TimeUnit.SECONDS)
-        .readTimeout(15, TimeUnit.SECONDS)
-        .writeTimeout(15, TimeUnit.SECONDS)
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(20, TimeUnit.SECONDS)
+        .writeTimeout(20, TimeUnit.SECONDS)
+        .followRedirects(true)
+        .followSslRedirects(true)
         .build()
 
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
 
-    private fun normalizeHost(mirrorDomain: String): String {
-        return mirrorDomain
-            .trim()
-            .removePrefix("https://")
-            .removePrefix("http://")
-            .substringBefore("/")
-            .substringBefore("?")
-            .substringBefore("#")
-            .trim()
-            .ifEmpty { "stake.com" }
-    }
+    companion object {
+        private const val MOBILE_CHROME_UA =
+            "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 " +
+                "(KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
 
-    private fun buildEndpoint(mirrorDomain: String): String {
-        return "https://${normalizeHost(mirrorDomain)}/_api/graphql"
+        fun normalizeHost(mirrorDomain: String): String {
+            return mirrorDomain
+                .trim()
+                .lowercase()
+                .removePrefix("https://")
+                .removePrefix("http://")
+                .substringBefore("/")
+                .substringBefore("?")
+                .substringBefore("#")
+                .trim()
+                .trimEnd('.')
+                .ifEmpty { "stake.com" }
+        }
+
+        internal fun candidateEndpoints(mirrorDomain: String): List<String> {
+            val host = normalizeHost(mirrorDomain)
+            val bare = host.removePrefix("www.")
+            val list = linkedSetOf(
+                "https://$host/_api/graphql",
+                "https://$bare/_api/graphql",
+                "https://$bare/api/graphql",
+                "https://api.$bare/graphql"
+            )
+            return list.toList()
+        }
+
+        internal fun formatPlainDecimal(value: Double, scale: Int): String {
+            if (!value.isFinite() || value <= 0.0) return "0"
+            return runCatching {
+                BigDecimal.valueOf(value)
+                    .setScale(scale.coerceIn(0, 12), RoundingMode.HALF_UP)
+                    .stripTrailingZeros()
+                    .let { if (it.compareTo(BigDecimal.ZERO) == 0) BigDecimal.ZERO else it }
+                    .toPlainString()
+            }.getOrElse { "0" }
+        }
+
+        internal fun buildDiceRollPayloadJson(
+            operationName: String,
+            query: String,
+            amount: Double,
+            amountDecimals: Int,
+            target: Double,
+            condition: RollCondition,
+            currencyApiCode: String,
+            identifier: String
+        ): String {
+            val amountLiteral = formatPlainDecimal(amount, amountDecimals)
+            val targetLiteral = formatPlainDecimal(target.coerceIn(0.01, 99.99), 2)
+            val escapedQuery = JSONObject.quote(query)
+            val escapedOp = JSONObject.quote(operationName)
+            val escapedCond = JSONObject.quote(condition.apiValue)
+            val escapedCurrency = JSONObject.quote(currencyApiCode.lowercase().trim())
+            val escapedId = JSONObject.quote(identifier)
+            return """{"operationName":$escapedOp,"query":$escapedQuery,"variables":{"amount":$amountLiteral,"target":$targetLiteral,"condition":$escapedCond,"currency":$escapedCurrency,"identifier":$escapedId}}"""
+        }
+
+        private fun parseFlexibleDouble(obj: JSONObject, key: String, fallback: Double = 0.0): Double {
+            if (!obj.has(key) || obj.isNull(key)) return fallback
+            val raw = obj.opt(key)
+            val parsed = when (raw) {
+                is Number -> raw.toDouble()
+                is String -> raw.trim().toDoubleOrNull() ?: fallback
+                else -> fallback
+            }
+            return if (parsed.isFinite()) parsed else fallback
+        }
     }
 
     private suspend fun executeGraphQl(
         mirrorDomain: String,
         apiToken: String,
         operationName: String,
-        query: String,
-        variables: JSONObject = JSONObject()
+        rawPayloadJson: String
     ): Result<JSONObject> = withContext(Dispatchers.IO) {
-        try {
-            val host = normalizeHost(mirrorDomain)
-            val payload = JSONObject().apply {
-                put("operationName", operationName)
-                put("query", query)
-                put("variables", variables)
-            }
-            val request = Request.Builder()
-                .url(buildEndpoint(host))
-                .header("x-access-token", apiToken.trim())
-                .header("x-language", "en")
-                .header("Accept", "application/json")
-                .header("Content-Type", "application/json")
-                .header("Origin", "https://$host")
-                .header("Referer", "https://$host/")
-                .header("User-Agent", "DiceBot-Android/1.0")
-                .post(payload.toString().toRequestBody(jsonMediaType))
-                .build()
+        val host = normalizeHost(mirrorDomain)
+        val bare = host.removePrefix("www.")
+        val originHost = "https://$bare"
+        val cleanToken = apiToken.trim()
+        val endpoints = candidateEndpoints(host)
+        var lastError: String? = null
 
-            client.newCall(request).execute().use { response ->
-                val rawBody = response.body?.string().orEmpty()
-                if (!response.isSuccessful) {
-                    val hint = when (response.code) {
-                        401 -> "Invalid or expired API token (401)"
-                        403 -> "Access blocked (403). Try another mirror domain."
-                        429 -> "Rate limited (429). Increase bet delay in Bot Settings."
-                        else -> "HTTP ${response.code}: ${rawBody.take(120)}"
+        for (endpoint in endpoints) {
+            try {
+                val request = Request.Builder()
+                    .url(endpoint)
+                    .header("x-access-token", cleanToken)
+                    .header("x-language", "en")
+                    .header("Accept", "application/json, text/plain, */*")
+                    .header("Accept-Language", "en-US,en;q=0.9,ja;q=0.7")
+                    .header("Content-Type", "application/json")
+                    .header("Cache-Control", "no-cache")
+                    .header("Origin", originHost)
+                    .header("Referer", "$originHost/")
+                    .header("Sec-Fetch-Site", if (endpoint.startsWith(originHost)) "same-origin" else "same-site")
+                    .header("Sec-Fetch-Mode", "cors")
+                    .header("Sec-Fetch-Dest", "empty")
+                    .header("User-Agent", MOBILE_CHROME_UA)
+                    .post(rawPayloadJson.toRequestBody(jsonMediaType))
+                    .build()
+
+                client.newCall(request).execute().use { response ->
+                    val rawBody = response.body?.string().orEmpty()
+                    val isHtml = rawBody.trimStart().startsWith("<")
+
+                    if (!response.isSuccessful) {
+                        val hint = when (response.code) {
+                            401 -> "Invalid or expired API token (401) on $bare."
+                            403 -> "Blocked by $bare protection (403). Try another mirror domain (e.g. stake.bet or stake.com)."
+                            404 -> "Endpoint not found on $bare (404)."
+                            429 -> "Rate limited (429). Slow down bet delay."
+                            in 500..599 -> "Server error (${response.code}) on $bare. Retry or switch mirror."
+                            else -> "HTTP ${response.code}: ${rawBody.take(120)}"
+                        }
+                        lastError = hint
+                        // 401/429 are definitive API responses; don't hammer fallback paths
+                        if (response.code == 401 || response.code == 429) {
+                            return@withContext Result.failure(IllegalStateException(hint))
+                        }
+                        // Try next candidate endpoint on 403/404/5xx
+                        continue
                     }
-                    return@withContext Result.failure(IllegalStateException(hint))
+
+                    if (isHtml || rawBody.isBlank()) {
+                        lastError = "Mirror $bare returned a browser challenge page. Try stake.bet, stake.com, or stake.ac."
+                        continue
+                    }
+
+                    val json = try {
+                        JSONObject(rawBody)
+                    } catch (_: Exception) {
+                        lastError = "Invalid JSON response from $bare. Try another mirror domain."
+                        continue
+                    }
+
+                    if (json.has("errors") && !json.isNull("errors")) {
+                        val errors = json.optJSONArray("errors")
+                        val firstMsg = errors?.optJSONObject(0)?.optString("message")
+                            ?.takeIf { it.isNotBlank() }
+                            ?: "API returned an error"
+                        return@withContext Result.failure(IllegalStateException(firstMsg))
+                    }
+
+                    val data = json.optJSONObject("data")
+                    if (data == null) {
+                        lastError = "Empty data response from $bare."
+                        continue
+                    }
+                    return@withContext Result.success(data)
                 }
-                val json = try {
-                    JSONObject(rawBody)
-                } catch (_: Exception) {
-                    return@withContext Result.failure(
-                        IllegalStateException("Non-JSON response from $host. Try another mirror domain.")
-                    )
+            } catch (e: Exception) {
+                lastError = when {
+                    e.message?.contains("Unable to resolve host", ignoreCase = true) == true ->
+                        "Cannot reach $bare. Check internet or try another mirror."
+                    e.message?.contains("timeout", ignoreCase = true) == true ->
+                        "Connection to $bare timed out. Try another mirror."
+                    else -> e.message ?: "Unable to connect to $bare."
                 }
-                if (json.has("errors") && !json.isNull("errors")) {
-                    val errors = json.optJSONArray("errors")
-                    val firstMsg = errors?.optJSONObject(0)?.optString("message")
-                        ?.takeIf { it.isNotBlank() }
-                        ?: "API returned an error"
-                    return@withContext Result.failure(IllegalStateException(firstMsg))
-                }
-                val data = json.optJSONObject("data")
-                    ?: return@withContext Result.failure(IllegalStateException("Empty response from API"))
-                Result.success(data)
             }
-        } catch (e: Exception) {
-            Result.failure(
-                IllegalStateException(
-                    e.message ?: "Unable to connect to API. Check network or mirror domain."
-                )
-            )
         }
+
+        Result.failure(
+            IllegalStateException(lastError ?: "Unable to connect to $bare. Check network or mirror domain.")
+        )
     }
 
     suspend fun fetchAccountAndBalances(
@@ -133,7 +228,13 @@ class StakeApiClient {
             }
         """.trimIndent()
 
-        return executeGraphQl(mirrorDomain, apiToken, "UserBalances", query).mapCatching { data ->
+        val payload = JSONObject().apply {
+            put("operationName", "UserBalances")
+            put("query", query)
+            put("variables", JSONObject())
+        }.toString()
+
+        return executeGraphQl(mirrorDomain, apiToken, "UserBalances", payload).mapCatching { data ->
             val userObj = data.optJSONObject("user")
                 ?: throw IllegalStateException("No user returned. Verify your API token.")
             val username = userObj.optString("name", "Player").ifBlank { "Player" }
@@ -144,8 +245,7 @@ class StakeApiClient {
                     val available = balancesArray.optJSONObject(i)?.optJSONObject("available") ?: continue
                     val rawCurrency = available.optString("currency").uppercase().trim()
                     val currency = if (rawCurrency == "MATIC") "POL" else rawCurrency
-                    val parsedAmount = available.optDouble("amount", 0.0)
-                    val safeAmount = if (parsedAmount.isFinite()) parsedAmount else 0.0
+                    val safeAmount = parseFlexibleDouble(available, "amount", 0.0)
                     if (currency.isNotEmpty()) {
                         balancesMap[currency] = safeAmount
                     }
@@ -159,6 +259,7 @@ class StakeApiClient {
         mirrorDomain: String,
         apiToken: String,
         amount: Double,
+        amountDecimals: Int,
         target: Double,
         condition: RollCondition,
         currencyApiCode: String
@@ -182,29 +283,32 @@ class StakeApiClient {
             }
         """.trimIndent()
 
-        val variables = JSONObject().apply {
-            put("amount", amount)
-            put("target", target)
-            put("condition", condition.apiValue)
-            put("currency", currencyApiCode.lowercase())
-            put("identifier", UUID.randomUUID().toString().replace("-", "").take(21))
-        }
+        val payload = buildDiceRollPayloadJson(
+            operationName = "DiceRoll",
+            query = query,
+            amount = amount,
+            amountDecimals = amountDecimals,
+            target = target,
+            condition = condition,
+            currencyApiCode = currencyApiCode,
+            identifier = UUID.randomUUID().toString().replace("-", "").take(21)
+        )
 
-        return executeGraphQl(mirrorDomain, apiToken, "DiceRoll", query, variables).mapCatching { data ->
+        return executeGraphQl(mirrorDomain, apiToken, "DiceRoll", payload).mapCatching { data ->
             val rollObj = data.optJSONObject("diceRoll")
                 ?: throw IllegalStateException("Dice roll failed: missing diceRoll field")
             val stateObj = rollObj.optJSONObject("state")
                 ?: throw IllegalStateException("Dice roll failed: missing result state")
-            val rollVal = stateObj.optDouble("result", 0.0)
-            val payoutVal = rollObj.optDouble("payout", 0.0)
-            val multVal = rollObj.optDouble("payoutMultiplier", 0.0)
-            val amountVal = rollObj.optDouble("amount", amount)
+            val rollVal = parseFlexibleDouble(stateObj, "result", 0.0)
+            val payoutVal = parseFlexibleDouble(rollObj, "payout", 0.0)
+            val multVal = parseFlexibleDouble(rollObj, "payoutMultiplier", 0.0)
+            val amountVal = parseFlexibleDouble(rollObj, "amount", amount)
             StakeRemoteDiceRoll(
                 id = rollObj.optString("id"),
-                roll = if (rollVal.isFinite()) rollVal else 0.0,
-                payout = if (payoutVal.isFinite()) payoutVal else 0.0,
-                payoutMultiplier = if (multVal.isFinite()) multVal else 0.0,
-                amount = if (amountVal.isFinite()) amountVal else amount,
+                roll = rollVal,
+                payout = payoutVal,
+                payoutMultiplier = multVal,
+                amount = amountVal,
                 currency = rollObj.optString("currency", currencyApiCode).uppercase()
             )
         }

@@ -29,24 +29,29 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.model.CoinInfo
 import com.example.model.SupportedCoins
+import com.example.model.calculateGreyToBust
 import com.example.ui.theme.InterFontFamily
+import com.example.ui.theme.StakeAmberWarn
 import com.example.ui.theme.StakeBgApp
 import com.example.ui.theme.StakeBgDeep
 import com.example.ui.theme.StakeBluePrimary
 import com.example.ui.theme.StakeBorder
 import com.example.ui.theme.StakeCardElevated
 import com.example.ui.theme.StakeGreenWin
+import com.example.ui.theme.StakeRedLoss
 import com.example.ui.theme.StakeTextMuted
 import com.example.ui.theme.StakeTextPrimary
 import com.example.ui.theme.StakeTextSecondary
@@ -59,6 +64,13 @@ fun StakeTopHeader(
     balanceHidden: Boolean,
     showCoinDropdown: Boolean,
     isLiveConnected: Boolean,
+    consecutiveLosses: Int = 0,
+    maxConsecutiveLosses: Int = 0,
+    streakTarget: Int = 5,
+    betAmount: Double = 0.0,
+    betStepFactor: Double = 2.0,
+    betStepEnabled: Boolean = true,
+    winChance: Double = 49.5,
     onLogoClick: () -> Unit,
     onOpenCoinDropdown: () -> Unit,
     onDismissCoinDropdown: () -> Unit,
@@ -67,70 +79,169 @@ fun StakeTopHeader(
     onWalletClick: () -> Unit,
     onNotificationsClick: () -> Unit,
     onProfileClick: () -> Unit,
+    onStreakClick: () -> Unit = onLogoClick,
     modifier: Modifier = Modifier
 ) {
+    val isStreakHit = streakTarget > 0 && consecutiveLosses >= streakTarget
+    val isStreakNear = !isStreakHit && consecutiveLosses > 0 && consecutiveLosses >= streakTarget - 1
+    val streakColor = when {
+        isStreakHit -> StakeRedLoss
+        isStreakNear -> StakeAmberWarn
+        consecutiveLosses > 0 -> StakeTextPrimary
+        else -> StakeTextSecondary
+    }
+    val bust = remember(balance, betAmount, betStepFactor, betStepEnabled, activeCoin, winChance) {
+        calculateGreyToBust(
+            balance = balance,
+            currentBet = betAmount,
+            stepFactor = betStepFactor,
+            coin = activeCoin,
+            winChancePercent = winChance,
+            useMultiple = betStepEnabled
+        )
+    }
+    val bustColor = when {
+        bust.greyCount <= 3 -> StakeRedLoss
+        bust.greyCount <= 7 -> StakeAmberWarn
+        else -> StakeGreenWin
+    }
+    val bustLabel = if (bust.capped) "500+" else bust.greyCount.toString()
+
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .height(52.dp)
+            .height(54.dp)
             .background(StakeBgApp)
-            .padding(horizontal = 6.dp),
+            .padding(start = 6.dp, end = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        // Left: Clean open balance spacer matching minimal layout
-        Spacer(modifier = Modifier.width(8.dp))
-
-        // Center: Balance + Drop-down Coin Selector + Blue Wallet Circle
-        Box {
+        // Left: Embedded Current / Max Grey Streak badge
+        Box(
+            modifier = Modifier.weight(1f),
+            contentAlignment = Alignment.CenterStart
+        ) {
             Row(
                 modifier = Modifier
-                    .height(42.dp)
+                    .height(38.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(StakeBgDeep)
+                    .border(
+                        width = 1.5.dp,
+                        color = if (isStreakHit) StakeRedLoss else if (isStreakNear) StakeAmberWarn.copy(alpha = 0.75f) else StakeBorder,
+                        shape = RoundedCornerShape(8.dp)
+                    )
+                    .clickable(onClick = onStreakClick)
+                    .padding(horizontal = 7.dp)
+                    .testTag("header_cur_streak_pill"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(
+                        text = "CUR",
+                        color = StakeTextMuted,
+                        fontFamily = InterFontFamily,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 8.sp,
+                        letterSpacing = 0.4.sp,
+                        maxLines = 1,
+                        lineHeight = 9.sp
+                    )
+                    Text(
+                        text = consecutiveLosses.toString(),
+                        color = streakColor,
+                        fontFamily = InterFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        softWrap = false,
+                        lineHeight = 13.sp,
+                        style = TextStyle(fontFeatureSettings = "tnum")
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .width(1.dp)
+                        .height(20.dp)
+                        .background(StakeBorder)
+                )
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(
+                        text = "MAX",
+                        color = StakeTextMuted,
+                        fontFamily = InterFontFamily,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 8.sp,
+                        letterSpacing = 0.4.sp,
+                        maxLines = 1,
+                        lineHeight = 9.sp
+                    )
+                    Text(
+                        text = maxConsecutiveLosses.toString(),
+                        color = if (maxConsecutiveLosses > 0) StakeAmberWarn else StakeTextSecondary,
+                        fontFamily = InterFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        softWrap = false,
+                        lineHeight = 13.sp,
+                        style = TextStyle(fontFeatureSettings = "tnum")
+                    )
+                }
+            }
+        }
+
+        // Middle: Balance + Coin Selector + Wallet Circle
+        Box(contentAlignment = Alignment.Center) {
+            Row(
+                modifier = Modifier
+                    .height(40.dp)
                     .clip(RoundedCornerShape(50))
                     .background(StakeBgDeep)
                     .border(1.5.dp, StakeBorder, RoundedCornerShape(50))
-                    .padding(start = 4.dp, end = 3.dp),
+                    .padding(start = 3.dp, end = 3.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(
                     modifier = Modifier
                         .clip(RoundedCornerShape(50))
                         .clickable(onClick = onOpenCoinDropdown)
-                        .padding(start = 2.dp, end = 4.dp, top = 4.dp, bottom = 4.dp)
+                        .padding(start = 2.dp, end = 2.dp, top = 4.dp, bottom = 4.dp)
                         .testTag("balance_coin_selector"),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(30.dp)
+                            .size(26.dp)
                             .clip(CircleShape)
                             .background(Color(0xFF21313C)),
                         contentAlignment = Alignment.Center
                     ) {
-                        CoinBadge(coin = activeCoin, size = 17.dp, preferRectFlag = true)
+                        CoinBadge(coin = activeCoin, size = 15.dp, preferRectFlag = true)
                     }
-                    Spacer(modifier = Modifier.width(6.dp))
+                    Spacer(modifier = Modifier.width(5.dp))
                     Text(
                         text = if (balanceHidden) "••••••" else SupportedCoins.formatAmount(balance, activeCoin),
                         fontFamily = InterFontFamily,
                         fontWeight = FontWeight.SemiBold,
-                        fontSize = 14.5.sp,
+                        fontSize = 13.5.sp,
                         color = StakeTextPrimary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum")
+                        style = TextStyle(fontFeatureSettings = "tnum")
                     )
                     Icon(
                         imageVector = Icons.Filled.ArrowDropDown,
                         contentDescription = "Select Coin",
                         tint = StakeTextSecondary,
-                        modifier = Modifier.size(18.dp)
+                        modifier = Modifier.size(16.dp)
                     )
                 }
 
                 Box(
                     modifier = Modifier
-                        .size(34.dp)
+                        .size(30.dp)
                         .clip(CircleShape)
                         .background(StakeBluePrimary)
                         .clickable(onClick = onWalletClick)
@@ -141,12 +252,12 @@ fun StakeTopHeader(
                         imageVector = Icons.Filled.AccountBalanceWallet,
                         contentDescription = "Wallet & Coins",
                         tint = Color.White,
-                        modifier = Modifier.size(18.dp)
+                        modifier = Modifier.size(16.dp)
                     )
                 }
             }
 
-            // Drop-down coin selector directly beneath the balance pill!
+            // Drop-down coin selector directly beneath the balance pill
             DropdownMenu(
                 expanded = showCoinDropdown,
                 onDismissRequest = onDismissCoinDropdown,
@@ -223,31 +334,76 @@ fun StakeTopHeader(
             }
         }
 
-        // Right: Profile / API Login icon
-        Box(contentAlignment = Alignment.Center) {
-            IconButton(
-                onClick = onProfileClick,
+        // Right: Embedded Busted In badge + API Login / Profile Icon
+        Row(
+            modifier = Modifier.weight(1f),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.End
+        ) {
+            Column(
                 modifier = Modifier
-                    .fillMaxHeight()
-                    .testTag("api_login_button")
+                    .height(38.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(StakeBgDeep)
+                    .border(
+                        width = 1.5.dp,
+                        color = if (bust.greyCount <= 3) StakeRedLoss.copy(alpha = 0.75f) else StakeBorder,
+                        shape = RoundedCornerShape(8.dp)
+                    )
+                    .clickable(onClick = onLogoClick)
+                    .padding(horizontal = 8.dp)
+                    .testTag("header_busted_in_pill"),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
             ) {
-                Icon(
-                    imageVector = Icons.Filled.Person,
-                    contentDescription = "API Login",
-                    tint = StakeTextPrimary,
-                    modifier = Modifier.size(22.dp)
+                Text(
+                    text = if (betStepEnabled) "BUST" else "FLAT",
+                    color = StakeTextMuted,
+                    fontFamily = InterFontFamily,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 8.sp,
+                    letterSpacing = 0.4.sp,
+                    maxLines = 1,
+                    lineHeight = 9.sp
+                )
+                Text(
+                    text = bustLabel,
+                    color = bustColor,
+                    fontFamily = InterFontFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 12.sp,
+                    maxLines = 1,
+                    softWrap = false,
+                    lineHeight = 13.sp,
+                    style = TextStyle(fontFeatureSettings = "tnum")
                 )
             }
-            if (isLiveConnected) {
-                Box(
+
+            Box(contentAlignment = Alignment.Center) {
+                IconButton(
+                    onClick = onProfileClick,
                     modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(top = 11.dp, end = 10.dp)
-                        .size(8.dp)
-                        .clip(CircleShape)
-                        .background(StakeGreenWin)
-                        .border(1.dp, StakeBgApp, CircleShape)
-                )
+                        .fillMaxHeight()
+                        .testTag("api_login_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Person,
+                        contentDescription = "API Login",
+                        tint = StakeTextPrimary,
+                        modifier = Modifier.size(21.dp)
+                    )
+                }
+                if (isLiveConnected) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(top = 11.dp, end = 10.dp)
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(StakeGreenWin)
+                            .border(1.dp, StakeBgApp, CircleShape)
+                    )
+                }
             }
         }
     }

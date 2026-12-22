@@ -12,6 +12,7 @@ import android.graphics.Bitmap
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
+import android.widget.RemoteViews
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
@@ -25,7 +26,7 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 data class BackgroundStatsPayload(
-    val title: String = "DiceBotStake • AutoBet Active",
+    val title: String = "DiceBotStake • Live AutoBet",
     val profitText: String = "+0.00",
     val isPositive: Boolean = true,
     val wageredText: String = "0.00",
@@ -41,8 +42,8 @@ data class BackgroundStatsPayload(
 
 /**
  * Foreground service with a partial CPU wake lock so DiceBotStake stays active in the background
- * (including screen-off) and displays live stats + profit graph + Stop Autobet button in both
- * the notification shade and lock screen.
+ * (including screen-off) and displays a music-player-style live stats card with small dot indicator,
+ * live profit graph, and direct STOP button in both the notification shade and lock screen.
  */
 class BackgroundBotService : Service() {
 
@@ -50,25 +51,28 @@ class BackgroundBotService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-        createNotificationChannel()
+        createNotificationChannels(this)
         acquireWakeLock()
         _isRunning.value = true
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        createNotificationChannels(this)
         when (intent?.action) {
             ACTION_STOP -> {
                 val fromUser = intent.getBooleanExtra(EXTRA_FROM_USER_BUTTON, false)
                 if (fromUser) {
                     _stopRequests.tryEmit(Unit)
                 }
+                ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
                 stopSelf()
                 return START_NOT_STICKY
             }
             ACTION_UPDATE -> {
                 val payload = payloadFromIntent(intent)
+                val notification = buildStatsNotification(this, payload)
                 val mgr = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-                mgr.notify(NOTIFICATION_ID, buildStatsNotification(this, payload))
+                mgr.notify(NOTIFICATION_ID, notification)
                 return START_STICKY
             }
             else -> {
@@ -115,36 +119,14 @@ class BackgroundBotService : Service() {
         wakeLock = null
     }
 
-    private fun createNotificationChannel() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val mgr = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            val channel = NotificationChannel(
-                CHANNEL_ID,
-                "DiceBotStake Background Run",
-                NotificationManager.IMPORTANCE_LOW
-            ).apply {
-                description = "Live AutoBet stats, profit graph, and Stop Autobet control"
-                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
-                setShowBadge(false)
-            }
-            val quietChannel = NotificationChannel(
-                CHANNEL_QUIET_ID,
-                "DiceBotStake Panel (No Status Icon)",
-                NotificationManager.IMPORTANCE_MIN
-            ).apply {
-                description = "Keeps AutoBet stats in the notification panel without a status bar icon"
-                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
-                setShowBadge(false)
-            }
-            mgr.createNotificationChannel(channel)
-            mgr.createNotificationChannel(quietChannel)
-        }
-    }
-
     companion object {
-        const val CHANNEL_ID = "dicebotstake_bg_channel"
-        const val CHANNEL_QUIET_ID = "dicebotstake_bg_quiet_channel"
+        const val CHANNEL_ID = "dicebotstake_bg_live_v2"
+        const val CHANNEL_QUIET_ID = "dicebotstake_bg_quiet_v2"
+        const val STREAK_CHANNEL_ID = "dicebotstake_streak_v3"
+        const val STREAK_CHANNEL_QUIET_ID = "dicebotstake_streak_quiet_v2"
         const val NOTIFICATION_ID = 4102
+        const val STREAK_NOTIFICATION_ID = 4205
+
         const val ACTION_START = "com.example.dicebotstake.ACTION_START_BG"
         const val ACTION_UPDATE = "com.example.dicebotstake.ACTION_UPDATE_BG"
         const val ACTION_STOP = "com.example.dicebotstake.ACTION_STOP_BG"
@@ -169,11 +151,63 @@ class BackgroundBotService : Service() {
         private val _stopRequests = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
         val stopRequests: SharedFlow<Unit> = _stopRequests.asSharedFlow()
 
+        private fun createNotificationChannels(context: Context) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val mgr = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                val liveChannel = NotificationChannel(
+                    CHANNEL_ID,
+                    "DiceBotStake Live AutoBet",
+                    NotificationManager.IMPORTANCE_LOW
+                ).apply {
+                    description = "Music-player-style live AutoBet stats, profit graph, and Stop button"
+                    lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+                    setShowBadge(false)
+                }
+                val quietChannel = NotificationChannel(
+                    CHANNEL_QUIET_ID,
+                    "DiceBotStake Panel (No Status Icon)",
+                    NotificationManager.IMPORTANCE_MIN
+                ).apply {
+                    description = "Keeps AutoBet stats in the notification panel without a status bar dot"
+                    lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+                    setShowBadge(false)
+                }
+                val defaultSoundUri = android.media.RingtoneManager.getDefaultUri(android.media.RingtoneManager.TYPE_NOTIFICATION)
+                val streakAudioAttrs = android.media.AudioAttributes.Builder()
+                    .setUsage(android.media.AudioAttributes.USAGE_NOTIFICATION_EVENT)
+                    .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                    .build()
+                val streakChannel = NotificationChannel(
+                    STREAK_CHANNEL_ID,
+                    "Grey Streak Alert",
+                    NotificationManager.IMPORTANCE_HIGH
+                ).apply {
+                    description = "Sound alert when consecutive grey losses reach your target"
+                    lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+                    enableVibration(true)
+                    setSound(defaultSoundUri, streakAudioAttrs)
+                }
+                val streakQuietChannel = NotificationChannel(
+                    STREAK_CHANNEL_QUIET_ID,
+                    "Grey Streak Alert (Quiet)",
+                    NotificationManager.IMPORTANCE_LOW
+                ).apply {
+                    description = "Quiet grey loss streak alert without status bar dot"
+                    lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+                    setShowBadge(false)
+                }
+                mgr.createNotificationChannel(liveChannel)
+                mgr.createNotificationChannel(quietChannel)
+                mgr.createNotificationChannel(streakChannel)
+                mgr.createNotificationChannel(streakQuietChannel)
+            }
+        }
+
         internal fun payloadFromIntent(intent: Intent?): BackgroundStatsPayload {
             if (intent == null) return BackgroundStatsPayload()
             val historyArray = intent.getDoubleArrayExtra(EXTRA_PROFIT_HISTORY)
             return BackgroundStatsPayload(
-                title = intent.getStringExtra(EXTRA_TITLE) ?: "DiceBotStake • AutoBet Active",
+                title = intent.getStringExtra(EXTRA_TITLE) ?: "DiceBotStake • Live AutoBet",
                 profitText = intent.getStringExtra(EXTRA_PROFIT_TEXT) ?: "+0.00",
                 isPositive = intent.getBooleanExtra(EXTRA_IS_POSITIVE, true),
                 wageredText = intent.getStringExtra(EXTRA_WAGERED_TEXT) ?: "0.00",
@@ -224,34 +258,85 @@ class BackgroundBotService : Service() {
             )
 
             val channelId = if (payload.showStatusIcon) CHANNEL_ID else CHANNEL_QUIET_ID
-            val smallIconRes = if (payload.showStatusIcon) R.drawable.ic_stat_dicebot else R.drawable.ic_stat_transparent
+            val smallIconRes = if (payload.showStatusIcon) R.drawable.ic_stat_dot else R.drawable.ic_stat_transparent
             val priority = if (payload.showStatusIcon) NotificationCompat.PRIORITY_LOW else NotificationCompat.PRIORITY_MIN
+            val accentColor = if (payload.isPositive) 0xFF00E701.toInt() else 0xFFFF4B6B.toInt()
+            val profitLabel = "${payload.profitText} ${payload.coinCode}"
+            val compactStats = "${payload.wins}W/${payload.losses}L • Grey ${payload.curStreak} (Max ${payload.maxStreak}) • Bal ${payload.balanceText}"
+            val expandedStats = "${payload.wins}W / ${payload.losses}L • Grey ${payload.curStreak} (Max ${payload.maxStreak}) • Bal ${payload.balanceText} • Wag ${payload.wageredText}"
 
-            val contentTitle = "DiceBotStake • ${payload.profitText} ${payload.coinCode}"
-            val contentText = "${payload.wins}W / ${payload.losses}L • Grey ${payload.curStreak} (Max ${payload.maxStreak})"
-            val summaryText = "Wagered ${payload.wageredText} ${payload.coinCode} • Bal ${payload.balanceText} • ${payload.wins}W/${payload.losses}L"
+            val compactViews = RemoteViews(context.packageName, R.layout.notif_autobet_compact).apply {
+                setTextColor(R.id.notif_live_dot, accentColor)
+                setTextViewText(R.id.notif_compact_title, "DiceBotStake")
+                setTextViewText(R.id.notif_compact_profit, profitLabel)
+                setTextColor(R.id.notif_compact_profit, accentColor)
+                setTextViewText(R.id.notif_compact_stats, compactStats)
+                setOnClickPendingIntent(R.id.notif_compact_stop, stopPending)
+            }
+
+            val expandedViews = RemoteViews(context.packageName, R.layout.notif_autobet_expanded).apply {
+                setTextColor(R.id.notif_exp_dot, accentColor)
+                setTextViewText(R.id.notif_exp_title, payload.title)
+                setTextViewText(R.id.notif_exp_profit, profitLabel)
+                setTextColor(R.id.notif_exp_profit, accentColor)
+                setTextViewText(R.id.notif_exp_stats, expandedStats)
+                setImageViewBitmap(R.id.notif_exp_graph, graphBitmap)
+                setOnClickPendingIntent(R.id.notif_exp_stop, stopPending)
+            }
 
             return NotificationCompat.Builder(context, channelId)
                 .setSmallIcon(smallIconRes)
                 .setColor(0xFF1475E1.toInt())
-                .setContentTitle(contentTitle)
-                .setContentText(contentText)
-                .setSubText("Bal ${payload.balanceText} ${payload.coinCode}")
-                .setStyle(
-                    NotificationCompat.BigPictureStyle()
-                        .bigPicture(graphBitmap)
-                        .bigLargeIcon(null as Bitmap?)
-                        .setBigContentTitle(contentTitle)
-                        .setSummaryText(summaryText)
-                )
+                .setContentTitle("DiceBotStake • $profitLabel")
+                .setContentText(compactStats)
+                .setSubText("Live AutoBet")
+                .setCustomContentView(compactViews)
+                .setCustomBigContentView(expandedViews)
+                .setStyle(NotificationCompat.DecoratedCustomViewStyle())
                 .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
+                .setSilent(true)
+                .setUsesChronometer(true)
                 .setPriority(priority)
-                .setCategory(NotificationCompat.CATEGORY_SERVICE)
+                .setCategory(NotificationCompat.CATEGORY_TRANSPORT)
                 .setContentIntent(openPending)
                 .addAction(0, "Stop Autobet", stopPending)
                 .build()
+        }
+
+        fun showGreyStreakNotification(
+            context: Context,
+            streak: Int,
+            target: Int,
+            showStatusIcon: Boolean = true
+        ) {
+            runCatching {
+                createNotificationChannels(context)
+                val mgr = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                val channelId = if (showStatusIcon) STREAK_CHANNEL_ID else STREAK_CHANNEL_QUIET_ID
+                val openIntent = Intent(context, MainActivity::class.java).apply {
+                    flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                }
+                val pending = PendingIntent.getActivity(
+                    context,
+                    2,
+                    openIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+                val notification = NotificationCompat.Builder(context, channelId)
+                    .setSmallIcon(if (showStatusIcon) R.drawable.ic_stat_dot else R.drawable.ic_stat_transparent)
+                    .setColor(0xFFFF4B6B.toInt())
+                    .setContentTitle("Grey Streak Alert • $streak in a row")
+                    .setContentText("Hit your $target grey loss streak target!")
+                    .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                    .setPriority(if (showStatusIcon) NotificationCompat.PRIORITY_HIGH else NotificationCompat.PRIORITY_LOW)
+                    .setCategory(NotificationCompat.CATEGORY_ALARM)
+                    .setAutoCancel(true)
+                    .setContentIntent(pending)
+                    .build()
+                mgr.notify(STREAK_NOTIFICATION_ID, notification)
+            }
         }
 
         private fun Intent.putPayload(payload: BackgroundStatsPayload): Intent {
@@ -278,7 +363,15 @@ class BackgroundBotService : Service() {
         }
 
         fun update(context: Context, payload: BackgroundStatsPayload) {
-            if (!_isRunning.value) return
+            if (!_isRunning.value) {
+                // Direct notify fallback if running in background without bound UI
+                runCatching {
+                    createNotificationChannels(context)
+                    val mgr = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                    mgr.notify(NOTIFICATION_ID, buildStatsNotification(context, payload))
+                }
+                return
+            }
             val intent = Intent(context, BackgroundBotService::class.java)
                 .setAction(ACTION_UPDATE)
                 .putPayload(payload)

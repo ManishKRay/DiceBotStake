@@ -1,10 +1,13 @@
 package com.example.viewmodel
 
+import android.Manifest
 import android.app.Application
-import android.media.AudioManager
-import android.media.ToneGenerator
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.audio.SoundEffectsPlayer
 import com.example.data.SettingsRepository
 import com.example.data.StakeApiClient
 import com.example.model.AutoBetConfig
@@ -18,6 +21,8 @@ import com.example.model.RollResult
 import com.example.model.StakeApiConfig
 import com.example.model.SuggestionMode
 import com.example.model.SupportedCoins
+import com.example.service.BackgroundBotService
+import com.example.service.BackgroundStatsPayload
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -43,6 +48,7 @@ class DiceViewModel(application: Application) : AndroidViewModel(application) {
     private var balanceRefreshJob: Job? = null
     private var baseAutoBetAmount: Double = 0.03
     private var fibIndex: Int = 0
+    private var lastBgNotifUpdateMs: Long = 0L
     private val fibSeq = listOf(1, 1, 2, 3, 5, 8, 13, 21, 34, 55, 89, 144, 233, 377, 610)
 
     init {
@@ -623,6 +629,14 @@ class DiceViewModel(application: Application) : AndroidViewModel(application) {
                 }
             )
         }
+        val latest = _uiState.value
+        if (latest.isAutoRunning) {
+            if (latest.settings.notifPanelEnabled) {
+                syncBackgroundNotification(force = true, startIfStopped = true)
+            } else {
+                BackgroundBotService.stop(getApplication())
+            }
+        }
     }
 
     // ---- Quick Settings Popover Actions ----
@@ -717,16 +731,47 @@ class DiceViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun playRollTone(isWin: Boolean, volume: Float) {
-        if (volume <= 0.01f) return
-        val level = (volume * 85f).toInt().coerceIn(5, 100)
-        runCatching {
-            val tg = ToneGenerator(AudioManager.STREAM_MUSIC, level)
-            val tone = if (isWin) ToneGenerator.TONE_PROP_BEEP else ToneGenerator.TONE_PROP_NACK
-            tg.startTone(tone, 55)
-            viewModelScope.launch {
-                delay(120)
-                runCatching { tg.release() }
-            }
+        SoundEffectsPlayer.playRollResult(isWin = isWin, volume = volume)
+    }
+
+    private fun hasNotificationPermission(): Boolean {
+        val ctx = getApplication<Application>()
+        return Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+            ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) ==
+            PackageManager.PERMISSION_GRANTED
+    }
+
+    private fun buildBgPayload(state: DiceUiState): BackgroundStatsPayload {
+        val sign = if (state.sessionProfit >= 0.0) "+" else ""
+        return BackgroundStatsPayload(
+            title = "DiceBotStake • Live AutoBet",
+            profitText = "$sign${SupportedCoins.formatAmount(state.sessionProfit, state.activeCoin)}",
+            isPositive = state.sessionProfit >= 0.0,
+            wageredText = SupportedCoins.formatAmount(state.sessionWagered, state.activeCoin),
+            balanceText = SupportedCoins.formatAmount(state.activeBalance, state.activeCoin),
+            coinCode = state.activeCoin.code,
+            wins = state.sessionWins,
+            losses = state.sessionLosses,
+            curStreak = state.consecutiveLosses,
+            maxStreak = state.maxConsecutiveLosses,
+            profitHistory = state.profitHistory,
+            showStatusIcon = state.settings.notifStatusIconEnabled
+        )
+    }
+
+    private fun syncBackgroundNotification(force: Boolean = false, startIfStopped: Boolean = false) {
+        val state = _uiState.value
+        if (!state.settings.notifPanelEnabled || !state.isAutoRunning) return
+        if (!hasNotificationPermission()) return
+        val now = System.currentTimeMillis()
+        if (!force && now - lastBgNotifUpdateMs < 280L) return
+        lastBgNotifUpdateMs = now
+        val ctx = getApplication<Application>()
+        val payload = buildBgPayload(state)
+        if (startIfStopped || !BackgroundBotService.isRunning.value) {
+            BackgroundBotService.start(ctx, payload)
+        } else {
+            BackgroundBotService.update(ctx, payload)
         }
     }
 
@@ -833,6 +878,7 @@ class DiceViewModel(application: Application) : AndroidViewModel(application) {
                 statusBanner = null
             )
         }
+        syncBackgroundNotification(force = true, startIfStopped = true)
 
         autoBetJob?.cancel()
         autoBetJob = viewModelScope.launch {
@@ -902,7 +948,11 @@ class DiceViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
 
-                val waitMs = if (current.settings.instantBet) 40L else current.settings.betDelayMs.coerceIn(60L, 5000L)
+                val waitMs = when {
+                    current.settings.instantBet -> 25L
+                    current.settings.animationsEnabled -> maxOf(current.settings.betDelayMs, 240L).coerceIn(240L, 5000L)
+                    else -> current.settings.betDelayMs.coerceIn(60L, 5000L)
+                }
                 delay(waitMs)
             }
             if (_uiState.value.isAutoRunning) {
@@ -917,9 +967,11 @@ class DiceViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update {
             it.copy(
                 isAutoRunning = false,
+                isRolling = false,
                 statusBanner = message ?: it.statusBanner
             )
         }
+        BackgroundBotService.stop(getApplication())
     }
 
     private fun computeNextAutoBetAmount(
@@ -959,20 +1011,95 @@ class DiceViewModel(application: Application) : AndroidViewModel(application) {
     private suspend fun executeSingleRoll(): RollResult? {
         val state = _uiState.value
         val coin = state.activeCoin
-        val amount = state.betAmount
+        val typedBet = state.betAmountText.toDoubleOrNull()
+        val rawAmount = if (typedBet != null && typedBet >= 0.0) typedBet else state.betAmount
+        val amount = roundForCoin(rawAmount.coerceAtLeast(0.0), coin)
+        val cleanTarget = ((state.target * 100.0).roundToLong() / 100.0).coerceIn(0.01, 99.99)
+
+        if (amount != state.betAmount) {
+            _uiState.update { it.copy(betAmount = amount) }
+        }
+
         if (!state.settings.allowZeroBalance && amount > state.activeBalance && amount > 0) {
             _uiState.update { it.copy(statusBanner = "Insufficient ${coin.code} balance.") }
             return null
         }
 
+        // If user has a saved token that hasn't connected yet, reconnect cleanly before failing
+        var apiCfg = state.apiConfig
+        if ((!apiCfg.isLiveMode || !apiCfg.isConnected) && apiCfg.apiToken.isNotBlank()) {
+            _uiState.update { it.copy(isRolling = true, statusBanner = "Connecting to ${apiCfg.mirrorDomain}...") }
+            val reconnect = apiClient.fetchAccountAndBalances(apiCfg.mirrorDomain, apiCfg.apiToken)
+            val reconnectedOk = reconnect.fold(
+                onSuccess = { snapshot ->
+                    val merged = SupportedCoins.all.associate { it.code to 0.0 }.toMutableMap()
+                    snapshot.balances.forEach { (code, bal) -> merged[code] = bal }
+                    settingsRepo.saveCachedBalances(merged)
+                    if (snapshot.username.isNotBlank()) settingsRepo.saveApiUsername(snapshot.username)
+                    _uiState.update { s ->
+                        s.copy(
+                            balances = merged,
+                            apiConfig = s.apiConfig.copy(
+                                isConnected = true,
+                                isLiveMode = true,
+                                isConnecting = false,
+                                username = snapshot.username.ifBlank { s.apiConfig.username },
+                                lastError = null
+                            )
+                        )
+                    }
+                    true
+                },
+                onFailure = { error ->
+                    _uiState.update { s ->
+                        s.copy(
+                            isRolling = false,
+                            apiConfig = s.apiConfig.copy(
+                                isConnected = false,
+                                isLiveMode = false,
+                                isConnecting = false,
+                                lastError = error.message ?: "Connection failed"
+                            ),
+                            statusBanner = error.message ?: "Connection failed on ${apiCfg.mirrorDomain}"
+                        )
+                    }
+                    false
+                }
+            )
+            if (!reconnectedOk) return null
+            apiCfg = _uiState.value.apiConfig
+        }
+
+        if (!apiCfg.isLiveMode || !apiCfg.isConnected || apiCfg.apiToken.isBlank()) {
+            _uiState.update {
+                it.copy(
+                    isRolling = false,
+                    showApiLoginSheet = true,
+                    statusBanner = "Connect API first to place bets."
+                )
+            }
+            return null
+        }
+
+        if (amount <= 0.0) {
+            _uiState.update {
+                it.copy(
+                    isRolling = false,
+                    statusBanner = "Enter a bet amount above 0 to place a bet."
+                )
+            }
+            return null
+        }
+
         _uiState.update { it.copy(isRolling = true, statusBanner = null) }
 
-        val rollResult: RollResult? = if (state.apiConfig.isLiveMode && state.apiConfig.isConnected && state.apiConfig.apiToken.isNotBlank()) {
+        val rollResult: RollResult? = try {
             val apiOutcome = apiClient.placeDiceRoll(
-                mirrorDomain = state.apiConfig.mirrorDomain,
-                apiToken = state.apiConfig.apiToken,
+                mirrorDomain = apiCfg.mirrorDomain,
+                apiToken = apiCfg.apiToken,
                 amount = amount,
-                target = state.target,
+                amountDecimals = coin.decimals,
+                target = cleanTarget,
                 condition = state.rollCondition,
                 currencyApiCode = coin.apiCode
             )
@@ -983,7 +1110,7 @@ class DiceViewModel(application: Application) : AndroidViewModel(application) {
                     RollResult(
                         id = remote.id.ifEmpty { UUID.randomUUID().toString() },
                         roll = remote.roll,
-                        target = state.target,
+                        target = cleanTarget,
                         condition = state.rollCondition,
                         multiplier = if (remote.payoutMultiplier > 0) remote.payoutMultiplier else state.multiplier,
                         amount = remote.amount,
@@ -996,26 +1123,25 @@ class DiceViewModel(application: Application) : AndroidViewModel(application) {
                 },
                 onFailure = { error ->
                     _uiState.update {
-                        it.copy(
-                            isRolling = false,
-                            statusBanner = error.message ?: "API roll failed"
-                        )
+                        it.copy(statusBanner = error.message ?: "API roll failed")
                     }
                     null
                 }
             )
-        } else {
+        } catch (e: Exception) {
             _uiState.update {
-                it.copy(
-                    isRolling = false,
-                    showApiLoginSheet = true,
-                    statusBanner = "Connect API first to place bets."
-                )
+                it.copy(statusBanner = e.message ?: "Bet failed. Please retry.")
             }
             null
+        } finally {
+            _uiState.update { it.copy(isRolling = false) }
         }
 
         if (rollResult == null) return null
+
+        var shouldFireStreakNotif = false
+        var firedStreakCount = 0
+        var streakTargetValue = 0
 
         _uiState.update { current ->
             val nextBalance = (current.activeBalance + rollResult.profit).coerceAtLeast(0.0)
@@ -1028,16 +1154,20 @@ class DiceViewModel(application: Application) : AndroidViewModel(application) {
             val nextStreak = if (rollResult.isWin) 0 else current.consecutiveLosses + 1
             val nextMaxStreak = maxOf(current.maxConsecutiveLosses, nextStreak)
 
-            val isTargetStreakHit = current.settings.suggestionStreakTarget > 0 &&
-                nextStreak >= current.settings.suggestionStreakTarget
+            streakTargetValue = current.settings.suggestionStreakTarget
+            val isTargetStreakHit = streakTargetValue > 0 && nextStreak >= streakTargetValue
             val alert = if (!rollResult.isWin && isTargetStreakHit) {
                 "Grey Streak Alert: $nextStreak in a row!"
             } else {
                 null
             }
+            if (alert != null && nextStreak == streakTargetValue) {
+                shouldFireStreakNotif = true
+                firedStreakCount = nextStreak
+            }
             val newBanner = if (alert != null) alert else current.statusBanner
-            val updatedNotifs = if (alert != null && nextStreak == current.settings.suggestionStreakTarget) {
-                (listOf(alert) + current.notifications).take(25)
+            val updatedNotifs = if (shouldFireStreakNotif) {
+                (listOf(alert!!) + current.notifications).take(25)
             } else {
                 current.notifications
             }
@@ -1060,9 +1190,30 @@ class DiceViewModel(application: Application) : AndroidViewModel(application) {
             )
         }
 
-        playRollTone(rollResult.isWin, _uiState.value.settings.soundVolume)
-        val totalRolls = _uiState.value.sessionWins + _uiState.value.sessionLosses
-        if (!_uiState.value.isAutoRunning || totalRolls % 10 == 0) {
+        val afterState = _uiState.value
+        playRollTone(rollResult.isWin, afterState.settings.soundVolume)
+
+        if (shouldFireStreakNotif) {
+            SoundEffectsPlayer.playStreakAlert(maxOf(afterState.settings.soundVolume, 0.90f))
+        }
+
+        if (shouldFireStreakNotif && hasNotificationPermission() &&
+            (afterState.settings.notifPanelEnabled || afterState.settings.notifStatusIconEnabled)
+        ) {
+            BackgroundBotService.showGreyStreakNotification(
+                context = getApplication(),
+                streak = firedStreakCount,
+                target = streakTargetValue,
+                showStatusIcon = afterState.settings.notifStatusIconEnabled
+            )
+        }
+
+        if (afterState.isAutoRunning && afterState.settings.notifPanelEnabled) {
+            syncBackgroundNotification(force = shouldFireStreakNotif)
+        }
+
+        val totalRolls = afterState.sessionWins + afterState.sessionLosses
+        if (!afterState.isAutoRunning || totalRolls % 10 == 0) {
             syncBalancesQuietly()
         }
         return rollResult
@@ -1094,14 +1245,7 @@ class DiceViewModel(application: Application) : AndroidViewModel(application) {
     // ---- API Login ----
     fun connectStakeApi(mirrorDomain: String, apiToken: String, silent: Boolean = false) {
         val cleanedToken = apiToken.trim()
-        val cleanedMirror = mirrorDomain
-            .trim()
-            .removePrefix("https://")
-            .removePrefix("http://")
-            .substringBefore("/")
-            .substringBefore("?")
-            .trim()
-            .ifEmpty { "stake.com" }
+        val cleanedMirror = StakeApiClient.normalizeHost(mirrorDomain)
         if (cleanedToken.isEmpty()) {
             _uiState.update {
                 it.copy(apiConfig = it.apiConfig.copy(lastError = "Please paste your API token."))
