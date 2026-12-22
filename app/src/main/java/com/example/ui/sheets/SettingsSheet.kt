@@ -286,12 +286,28 @@ fun SettingsBottomSheet(
                         useMultiple = settings.betStepEnabled
                     )
                 }
+                val flatBustEstimate = remember(activeBalance, betAmount, activeCoin, winChance) {
+                    calculateGreyToBust(
+                        balance = activeBalance,
+                        currentBet = betAmount,
+                        stepFactor = 1.01,
+                        coin = activeCoin,
+                        winChancePercent = winChance,
+                        useMultiple = false
+                    )
+                }
                 val bustAccent = when {
                     bustEstimate.greyCount <= 3 -> StakeRedLoss
                     bustEstimate.greyCount <= 7 -> StakeAmberWarn
                     else -> StakeGreenWin
                 }
+                val flatBustAccent = when {
+                    flatBustEstimate.greyCount <= 3 -> StakeRedLoss
+                    flatBustEstimate.greyCount <= 7 -> StakeAmberWarn
+                    else -> StakeGreenWin
+                }
                 val bustCountText = if (bustEstimate.capped) "500+" else bustEstimate.greyCount.toString()
+                val flatBustCountText = if (flatBustEstimate.capped) "500+" else flatBustEstimate.greyCount.toString()
                 val balLabel = if (balanceHidden) "••••" else SupportedCoins.formatAmount(activeBalance, activeCoin)
                 val baseLabel = SupportedCoins.formatAmount(bustEstimate.usedBaseBet, activeCoin)
                 val gameMultLabel = remember(gameMultiplier) { formatMultCompact(gameMultiplier) }
@@ -413,6 +429,30 @@ fun SettingsBottomSheet(
                                 fontSize = 11.5.sp,
                                 style = TextStyle(fontFeatureSettings = "tnum"),
                                 modifier = Modifier.testTag("settings_bal_bust_value")
+                            )
+                        }
+                    }
+                    if (settings.betStepEnabled) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Flat bet bust in",
+                                color = StakeTextMuted,
+                                fontFamily = InterFontFamily,
+                                fontWeight = FontWeight.Medium,
+                                fontSize = 10.5.sp
+                            )
+                            Text(
+                                text = if (flatBustEstimate.capped) "500+ grey" else "$flatBustCountText (bust #${flatBustEstimate.bustOnLossNumber})",
+                                color = flatBustAccent,
+                                fontFamily = InterFontFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 11.sp,
+                                style = TextStyle(fontFeatureSettings = "tnum"),
+                                modifier = Modifier.testTag("settings_flat_bust_value")
                             )
                         }
                     }

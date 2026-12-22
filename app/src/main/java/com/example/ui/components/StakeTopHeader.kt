@@ -89,14 +89,24 @@ fun StakeTopHeader(
         consecutiveLosses > 0 -> StakeTextPrimary
         else -> StakeTextSecondary
     }
-    val bust = remember(balance, betAmount, betStepFactor, betStepEnabled, activeCoin, winChance) {
+    val bust = remember(balance, betAmount, betStepFactor, activeCoin, winChance) {
         calculateGreyToBust(
             balance = balance,
             currentBet = betAmount,
             stepFactor = betStepFactor,
             coin = activeCoin,
             winChancePercent = winChance,
-            useMultiple = betStepEnabled
+            useMultiple = true
+        )
+    }
+    val flatBust = remember(balance, betAmount, activeCoin, winChance) {
+        calculateGreyToBust(
+            balance = balance,
+            currentBet = betAmount,
+            stepFactor = 1.01,
+            coin = activeCoin,
+            winChancePercent = winChance,
+            useMultiple = false
         )
     }
     val bustColor = when {
@@ -104,22 +114,27 @@ fun StakeTopHeader(
         bust.greyCount <= 7 -> StakeAmberWarn
         else -> StakeGreenWin
     }
+    val flatBustColor = when {
+        flatBust.greyCount <= 3 -> StakeRedLoss
+        flatBust.greyCount <= 7 -> StakeAmberWarn
+        else -> StakeGreenWin
+    }
     val bustLabel = if (bust.capped) "500+" else bust.greyCount.toString()
+    val flatBustLabel = if (flatBust.capped) "500+" else flatBust.greyCount.toString()
+    val activeBustCount = if (betStepEnabled) bust.greyCount else flatBust.greyCount
 
     Row(
         modifier = modifier
             .fillMaxWidth()
             .height(54.dp)
             .background(StakeBgApp)
-            .padding(start = 6.dp, end = 2.dp),
+            .padding(start = 4.dp, end = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
     ) {
         // Left: Embedded Current / Max Grey Streak badge (shifted slightly right for balance)
         Box(
-            modifier = Modifier
-                .weight(1f)
-                .padding(start = 6.dp, end = 4.dp),
+            modifier = Modifier.padding(start = 6.dp),
             contentAlignment = Alignment.Center
         ) {
             Row(
@@ -133,10 +148,10 @@ fun StakeTopHeader(
                         shape = RoundedCornerShape(8.dp)
                     )
                     .clickable(onClick = onStreakClick)
-                    .padding(horizontal = 7.dp)
+                    .padding(horizontal = 6.dp)
                     .testTag("header_cur_streak_pill"),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
             ) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(
@@ -194,7 +209,10 @@ fun StakeTopHeader(
         }
 
         // Middle: Balance + Coin Selector + Wallet Circle
-        Box(contentAlignment = Alignment.Center) {
+        Box(
+            modifier = Modifier.weight(1f),
+            contentAlignment = Alignment.Center
+        ) {
             Row(
                 modifier = Modifier
                     .height(40.dp)
@@ -335,49 +353,80 @@ fun StakeTopHeader(
             }
         }
 
-        // Right: Embedded Busted In badge + API Login / Profile Icon
+        // Right: Embedded BUST | FLAT badge + API Login / Profile Icon
         Row(
-            modifier = Modifier.weight(1f),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.End
         ) {
-            Column(
+            Row(
                 modifier = Modifier
                     .height(38.dp)
                     .clip(RoundedCornerShape(8.dp))
                     .background(StakeBgDeep)
                     .border(
                         width = 1.5.dp,
-                        color = if (bust.greyCount <= 3) StakeRedLoss.copy(alpha = 0.75f) else StakeBorder,
+                        color = if (activeBustCount <= 3) StakeRedLoss.copy(alpha = 0.75f) else StakeBorder,
                         shape = RoundedCornerShape(8.dp)
                     )
                     .clickable(onClick = onLogoClick)
-                    .padding(horizontal = 8.dp)
+                    .padding(horizontal = 6.dp)
                     .testTag("header_busted_in_pill"),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
             ) {
-                Text(
-                    text = if (betStepEnabled) "BUST" else "FLAT",
-                    color = StakeTextMuted,
-                    fontFamily = InterFontFamily,
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 8.sp,
-                    letterSpacing = 0.4.sp,
-                    maxLines = 1,
-                    lineHeight = 9.sp
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(
+                        text = "BUST",
+                        color = StakeTextMuted,
+                        fontFamily = InterFontFamily,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 8.sp,
+                        letterSpacing = 0.4.sp,
+                        maxLines = 1,
+                        lineHeight = 9.sp
+                    )
+                    Text(
+                        text = bustLabel,
+                        color = bustColor,
+                        fontFamily = InterFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        softWrap = false,
+                        lineHeight = 13.sp,
+                        style = TextStyle(fontFeatureSettings = "tnum")
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .width(1.dp)
+                        .height(20.dp)
+                        .background(StakeBorder)
                 )
-                Text(
-                    text = bustLabel,
-                    color = bustColor,
-                    fontFamily = InterFontFamily,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 12.sp,
-                    maxLines = 1,
-                    softWrap = false,
-                    lineHeight = 13.sp,
-                    style = TextStyle(fontFeatureSettings = "tnum")
-                )
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(
+                        text = "FLAT",
+                        color = StakeTextMuted,
+                        fontFamily = InterFontFamily,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 8.sp,
+                        letterSpacing = 0.4.sp,
+                        maxLines = 1,
+                        lineHeight = 9.sp
+                    )
+                    Text(
+                        text = flatBustLabel,
+                        color = flatBustColor,
+                        fontFamily = InterFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        softWrap = false,
+                        lineHeight = 13.sp,
+                        style = TextStyle(fontFeatureSettings = "tnum"),
+                        modifier = Modifier.testTag("header_flat_bust_value")
+                    )
+                }
             }
 
             Box(contentAlignment = Alignment.Center) {
