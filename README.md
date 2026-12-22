@@ -1,4 +1,4 @@
-# UStake
+# DiceBotStake
 
 A clean, single-screen Android dice bot built with **Kotlin** and **Jetpack Compose** featuring smooth Manual/Auto controls, live profit charting, multi-coin API sync, editable multiplier settings, and a blue cube mascot icon.
 
