@@ -122,7 +122,7 @@ class DiceViewModel(application: Application) : AndroidViewModel(application) {
             winChance.coerceIn(0.01, 99.99)
         }
         val target = settingsRepo.loadLastTarget(defaultTarget)
-        val defaultBet = settingsRepo.loadLastBetAmount()
+        val defaultBet = 0.0 // Always start Bet Amount at zero on app restart
         val betMode = settingsRepo.loadLastBetMode()
 
         return DiceUiState(
@@ -1043,13 +1043,11 @@ class DiceViewModel(application: Application) : AndroidViewModel(application) {
             val reconnect = apiClient.fetchAccountAndBalances(apiCfg.mirrorDomain, apiCfg.apiToken)
             val reconnectedOk = reconnect.fold(
                 onSuccess = { snapshot ->
-                    val merged = SupportedCoins.all.associate { it.code to 0.0 }.toMutableMap()
-                    snapshot.balances.forEach { (code, bal) -> merged[code] = bal }
                     val workingMirror = snapshot.effectiveMirror.ifBlank { apiCfg.mirrorDomain }
                     settingsRepo.saveMirrorDomain(workingMirror)
-                    settingsRepo.saveCachedBalances(merged)
                     if (snapshot.username.isNotBlank()) settingsRepo.saveApiUsername(snapshot.username)
                     _uiState.update { s ->
+                        val merged = mergeAndSaveBalances(s.balances, snapshot.balances)
                         s.copy(
                             balances = merged,
                             apiConfig = s.apiConfig.copy(
@@ -1198,6 +1196,7 @@ class DiceViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         val afterState = _uiState.value
+        settingsRepo.saveCachedBalance(coin.code, afterState.balances[coin.code] ?: 0.0)
         playRollTone(rollResult.isWin, afterState.settings.soundVolume)
 
         val streakHitNow = !rollResult.isWin && streakTargetValue > 0 && afterState.consecutiveLosses >= streakTargetValue
@@ -1222,18 +1221,32 @@ class DiceViewModel(application: Application) : AndroidViewModel(application) {
         return rollResult
     }
 
+    private fun mergeAndSaveBalances(
+        existing: Map<String, Double>,
+        incoming: Map<String, Double>
+    ): Map<String, Double> {
+        val merged = SupportedCoins.all.associate { it.code to (existing[it.code] ?: 0.0) }.toMutableMap()
+        if (incoming.isNotEmpty()) {
+            incoming.forEach { (code, amount) ->
+                if (amount.isFinite()) {
+                    merged[code] = amount.coerceAtLeast(0.0)
+                }
+            }
+            settingsRepo.saveCachedBalances(merged)
+        }
+        return merged
+    }
+
     private fun syncBalancesQuietly() {
         val cfg = _uiState.value.apiConfig
         if (!cfg.isLiveMode || !cfg.isConnected || cfg.apiToken.isBlank()) return
         viewModelScope.launch {
             apiClient.fetchAccountAndBalances(cfg.mirrorDomain, cfg.apiToken).onSuccess { snapshot ->
-                val merged = SupportedCoins.all.associate { it.code to 0.0 }.toMutableMap()
-                snapshot.balances.forEach { (code, amount) -> merged[code] = amount }
-                settingsRepo.saveCachedBalances(merged)
                 if (snapshot.username.isNotBlank()) {
                     settingsRepo.saveApiUsername(snapshot.username)
                 }
                 _uiState.update { state ->
+                    val merged = mergeAndSaveBalances(state.balances, snapshot.balances)
                     state.copy(
                         balances = merged,
                         apiConfig = state.apiConfig.copy(
@@ -1273,17 +1286,13 @@ class DiceViewModel(application: Application) : AndroidViewModel(application) {
             val result = apiClient.fetchAccountAndBalances(cleanedMirror, cleanedToken)
             result.fold(
                 onSuccess = { snapshot ->
-                    val mergedBalances = SupportedCoins.all.associate { it.code to 0.0 }.toMutableMap()
-                    snapshot.balances.forEach { (code, amount) ->
-                        mergedBalances[code] = amount
-                    }
                     val workingMirror = snapshot.effectiveMirror.ifBlank { cleanedMirror }
                     settingsRepo.saveMirrorDomain(workingMirror)
-                    settingsRepo.saveCachedBalances(mergedBalances)
                     if (snapshot.username.isNotBlank()) {
                         settingsRepo.saveApiUsername(snapshot.username)
                     }
                     _uiState.update { state ->
+                        val mergedBalances = mergeAndSaveBalances(state.balances, snapshot.balances)
                         state.copy(
                             balances = mergedBalances,
                             apiConfig = state.apiConfig.copy(

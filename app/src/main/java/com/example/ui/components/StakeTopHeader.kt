@@ -70,6 +70,7 @@ fun StakeTopHeader(
     betAmount: Double = 0.0,
     betStepFactor: Double = 2.0,
     betStepEnabled: Boolean = true,
+    showFlatBustIn: Boolean = true,
     winChance: Double = 49.5,
     onLogoClick: () -> Unit,
     onOpenCoinDropdown: () -> Unit,
@@ -89,14 +90,14 @@ fun StakeTopHeader(
         consecutiveLosses > 0 -> StakeTextPrimary
         else -> StakeTextSecondary
     }
-    val bust = remember(balance, betAmount, betStepFactor, activeCoin, winChance) {
+    val bust = remember(balance, betAmount, betStepFactor, betStepEnabled, showFlatBustIn, activeCoin, winChance) {
         calculateGreyToBust(
             balance = balance,
             currentBet = betAmount,
             stepFactor = betStepFactor,
             coin = activeCoin,
             winChancePercent = winChance,
-            useMultiple = true
+            useMultiple = if (showFlatBustIn) true else betStepEnabled
         )
     }
     val flatBust = remember(balance, betAmount, activeCoin, winChance) {
@@ -132,9 +133,9 @@ fun StakeTopHeader(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp)
     ) {
-        // Left: Embedded Current / Max Grey Streak badge (shifted slightly right for balance)
+        // Left: Embedded Current / Max Grey Streak badge (shifted right beside balance)
         Box(
-            modifier = Modifier.padding(start = 6.dp),
+            modifier = Modifier.padding(start = 12.dp),
             contentAlignment = Alignment.Center
         ) {
             Row(
@@ -376,7 +377,7 @@ fun StakeTopHeader(
             ) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(
-                        text = "BUST",
+                        text = if (showFlatBustIn || betStepEnabled) "BUST" else "FLAT",
                         color = StakeTextMuted,
                         fontFamily = InterFontFamily,
                         fontWeight = FontWeight.SemiBold,
@@ -397,35 +398,37 @@ fun StakeTopHeader(
                         style = TextStyle(fontFeatureSettings = "tnum")
                     )
                 }
-                Box(
-                    modifier = Modifier
-                        .width(1.dp)
-                        .height(20.dp)
-                        .background(StakeBorder)
-                )
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(
-                        text = "FLAT",
-                        color = StakeTextMuted,
-                        fontFamily = InterFontFamily,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 8.sp,
-                        letterSpacing = 0.4.sp,
-                        maxLines = 1,
-                        lineHeight = 9.sp
+                if (showFlatBustIn) {
+                    Box(
+                        modifier = Modifier
+                            .width(1.dp)
+                            .height(20.dp)
+                            .background(StakeBorder)
                     )
-                    Text(
-                        text = flatBustLabel,
-                        color = flatBustColor,
-                        fontFamily = InterFontFamily,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 12.sp,
-                        maxLines = 1,
-                        softWrap = false,
-                        lineHeight = 13.sp,
-                        style = TextStyle(fontFeatureSettings = "tnum"),
-                        modifier = Modifier.testTag("header_flat_bust_value")
-                    )
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(
+                            text = "FLAT",
+                            color = StakeTextMuted,
+                            fontFamily = InterFontFamily,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 8.sp,
+                            letterSpacing = 0.4.sp,
+                            maxLines = 1,
+                            lineHeight = 9.sp
+                        )
+                        Text(
+                            text = flatBustLabel,
+                            color = flatBustColor,
+                            fontFamily = InterFontFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 12.sp,
+                            maxLines = 1,
+                            softWrap = false,
+                            lineHeight = 13.sp,
+                            style = TextStyle(fontFeatureSettings = "tnum"),
+                            modifier = Modifier.testTag("header_flat_bust_value")
+                        )
+                    }
                 }
             }
 

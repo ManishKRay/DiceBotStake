@@ -154,6 +154,11 @@ fun SettingsBottomSheet(
                     checked = settings.betStepEnabled,
                     onCheckedChange = onUpdateBetStepEnabled
                 )
+                ToggleRow(
+                    label = "Show Flat Bet Bust In",
+                    checked = settings.showFlatBustIn,
+                    onCheckedChange = { enabled -> patch { it.copy(showFlatBustIn = enabled) } }
+                )
                 Spacer(modifier = Modifier.height(6.dp))
 
                 Column(
@@ -432,7 +437,7 @@ fun SettingsBottomSheet(
                             )
                         }
                     }
-                    if (settings.betStepEnabled) {
+                    if (settings.betStepEnabled && settings.showFlatBustIn) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,

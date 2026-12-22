@@ -91,7 +91,8 @@ data class MultiplierSettings(
     val hotkeysEnabled: Boolean = false,
     val maxBetEnabled: Boolean = false,
     val notifStatusIconEnabled: Boolean = true, // Small circular S icon beside clock
-    val notifPanelEnabled: Boolean = true       // Ongoing AutoBet notification panel & lock screen card
+    val notifPanelEnabled: Boolean = true,      // Ongoing AutoBet notification panel & lock screen card
+    val showFlatBustIn: Boolean = true          // Show Flat Bet Bust In beside BUST in header & Bal Bust card
 )
 
 data class AutoBetConfig(

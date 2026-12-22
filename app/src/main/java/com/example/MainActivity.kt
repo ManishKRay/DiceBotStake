@@ -232,6 +232,7 @@ fun DiceBotApp(
                 betAmount = state.betAmount,
                 betStepFactor = state.settings.betStepFactor,
                 betStepEnabled = state.settings.betStepEnabled,
+                showFlatBustIn = state.settings.showFlatBustIn,
                 winChance = state.winChance,
                 onLogoClick = { viewModel.openSettingsSheet() },
                 onOpenCoinDropdown = { viewModel.openCoinDropdown() },

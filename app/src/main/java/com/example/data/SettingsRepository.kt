@@ -53,6 +53,7 @@ class SettingsRepository(context: Context) {
             .putBoolean(KEY_MAX_BET_ENABLED, settings.maxBetEnabled)
             .putBoolean(KEY_NOTIF_STATUS_ICON, settings.notifStatusIconEnabled)
             .putBoolean(KEY_NOTIF_PANEL, settings.notifPanelEnabled)
+            .putBoolean(KEY_SHOW_FLAT_BUST_IN, settings.showFlatBustIn)
             .apply()
     }
 
@@ -108,7 +109,8 @@ class SettingsRepository(context: Context) {
             hotkeysEnabled = prefs.getBoolean(KEY_HOTKEYS_ENABLED, false),
             maxBetEnabled = prefs.getBoolean(KEY_MAX_BET_ENABLED, false),
             notifStatusIconEnabled = prefs.getBoolean(KEY_NOTIF_STATUS_ICON, true),
-            notifPanelEnabled = prefs.getBoolean(KEY_NOTIF_PANEL, true)
+            notifPanelEnabled = prefs.getBoolean(KEY_NOTIF_PANEL, true),
+            showFlatBustIn = prefs.getBoolean(KEY_SHOW_FLAT_BUST_IN, true)
         )
     }
 
@@ -225,15 +227,24 @@ class SettingsRepository(context: Context) {
     fun saveCachedBalances(balances: Map<String, Double>) {
         val editor = prefs.edit()
         balances.forEach { (code, value) ->
-            editor.putString("cached_bal_$code", value.toString())
+            if (value.isFinite()) {
+                val plain = java.math.BigDecimal.valueOf(value.coerceAtLeast(0.0)).toPlainString()
+                editor.putString("cached_bal_$code", plain)
+            }
         }
         editor.apply()
+    }
+
+    fun saveCachedBalance(coinCode: String, balance: Double) {
+        if (!balance.isFinite()) return
+        val plain = java.math.BigDecimal.valueOf(balance.coerceAtLeast(0.0)).toPlainString()
+        prefs.edit().putString("cached_bal_$coinCode", plain).apply()
     }
 
     fun loadCachedBalances(): Map<String, Double> {
         return SupportedCoins.all.associate { coin ->
             val saved = prefs.getString("cached_bal_${coin.code}", null)?.toDoubleOrNull() ?: 0.0
-            coin.code to saved.coerceAtLeast(0.0)
+            coin.code to if (saved.isFinite()) saved.coerceAtLeast(0.0) else 0.0
         }
     }
 
@@ -282,6 +293,7 @@ class SettingsRepository(context: Context) {
         const val KEY_MAX_BET_ENABLED = "max_bet_enabled"
         const val KEY_NOTIF_STATUS_ICON = "notif_status_icon"
         const val KEY_NOTIF_PANEL = "notif_panel"
+        const val KEY_SHOW_FLAT_BUST_IN = "show_flat_bust_in"
         const val KEY_AUTO_NUM_BETS = "auto_num_bets"
         const val KEY_AUTO_ADV_ENABLED = "auto_adv_enabled"
         const val KEY_AUTO_STRATEGY = "auto_strategy"

@@ -252,7 +252,7 @@ fun StakeControlsSection(
                     val stepLabel = remember(betStepFactor) { formatStepButtonLabel(betStepFactor) }
                     Box(
                         modifier = Modifier
-                            .width(48.dp)
+                            .width(68.dp)
                             .height(42.dp)
                             .clickable(enabled = !isAutoRunning, onClick = onHalveBet)
                             .testTag("bet_halve_button"),
@@ -263,23 +263,23 @@ fun StakeControlsSection(
                             color = StakeTextPrimary,
                             fontFamily = InterFontFamily,
                             fontWeight = FontWeight.Bold,
-                            fontSize = 14.sp
+                            fontSize = 15.sp
                         )
                     }
                     Box(
                         modifier = Modifier
                             .width(1.dp)
-                            .height(22.dp)
+                            .height(24.dp)
                             .background(StakeBgDeep)
                     )
                     val doubleEnabled = !isAutoRunning && betStepEnabled
                     Box(
                         modifier = Modifier
-                            .widthIn(min = 48.dp)
+                            .widthIn(min = 72.dp)
                             .height(42.dp)
                             .alpha(if (betStepEnabled) 1f else 0.35f)
                             .clickable(enabled = doubleEnabled, onClick = onDoubleBet)
-                            .padding(horizontal = 8.dp)
+                            .padding(horizontal = 12.dp)
                             .testTag("bet_double_button"),
                         contentAlignment = Alignment.Center
                     ) {
@@ -288,7 +288,7 @@ fun StakeControlsSection(
                             color = if (betStepEnabled) StakeTextPrimary else StakeTextMuted,
                             fontFamily = InterFontFamily,
                             fontWeight = FontWeight.Bold,
-                            fontSize = if (betStepEnabled) 13.5.sp else 11.5.sp,
+                            fontSize = if (betStepEnabled) 14.5.sp else 12.sp,
                             maxLines = 1
                         )
                     }

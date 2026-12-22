@@ -249,7 +249,8 @@ class DiceBotComprehensiveTest {
             stopAutoBetOnStreakEnabled = true,
             stopAutoBetStreakTarget = 7,
             notifStatusIconEnabled = false,
-            notifPanelEnabled = false
+            notifPanelEnabled = false,
+            showFlatBustIn = false
         )
         repo.saveMultiplierSettings(customSettings)
 
@@ -303,6 +304,7 @@ class DiceBotComprehensiveTest {
         assertEquals(7, loadedSettings.stopAutoBetStreakTarget)
         assertFalse(loadedSettings.notifStatusIconEnabled)
         assertFalse(loadedSettings.notifPanelEnabled)
+        assertFalse(loadedSettings.showFlatBustIn)
 
         val loadedAuto = repo.loadAutoBetConfig()
         assertEquals(250, loadedAuto.numberOfBets)
@@ -328,6 +330,13 @@ class DiceBotComprehensiveTest {
         assertEquals(BetMode.AUTO, repo.loadLastBetMode())
         assertEquals(1234.56, repo.loadCachedBalances()["INR"] ?: 0.0, 0.001)
         assertEquals(0.0055, repo.loadCachedBalances()["BTC"] ?: 0.0, 0.000001)
+
+        // Simulate per-roll single-coin save and fresh app restart
+        repo.saveCachedBalance("INR", 99.75)
+        repo.saveCachedBalance("INR", Double.NaN) // Must be ignored
+        val restartedRepo = SettingsRepository(app)
+        assertEquals(99.75, restartedRepo.loadCachedBalances()["INR"] ?: 0.0, 0.001)
+        assertEquals(0.0055, restartedRepo.loadCachedBalances()["BTC"] ?: 0.0, 0.000001)
     }
 
     @Test
@@ -499,10 +508,11 @@ class DiceBotComprehensiveTest {
         assertEquals(null, vm.uiState.value.statusBanner)
         assertTrue(vm.uiState.value.notifications.isEmpty())
 
-        // Creating a fresh ViewModel restores saved state!
+        // Creating a fresh ViewModel restores saved state, with betAmount always reset to 0!
         val restored = DiceViewModel(app)
         assertEquals("BTC", restored.uiState.value.activeCoin.code)
-        assertEquals(0.00000001, restored.uiState.value.betAmount, 0.0000000001)
+        assertEquals(0.0, restored.uiState.value.betAmount, 0.0000000001)
+        assertEquals("0.00000000", restored.uiState.value.betAmountText)
         assertEquals(BotStrategy.MARTINGALE, restored.uiState.value.autoConfig.strategy)
         assertTrue(restored.uiState.value.balanceHidden)
         assertTrue(restored.uiState.value.settings.instantBet)
