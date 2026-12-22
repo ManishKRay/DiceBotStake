@@ -12,12 +12,12 @@
 
     <ImageView
         android:id="@+id/notif_compact_logo"
-        android:layout_width="28dp"
-        android:layout_height="28dp"
+        android:layout_width="30dp"
+        android:layout_height="30dp"
         android:layout_marginEnd="8dp"
         android:contentDescription="Stake logo"
         android:scaleType="fitCenter"
-        android:src="@drawable/dicebot_logo" />
+        android:src="@drawable/ic_notif_s_badge" />
 
     <LinearLayout
         android:layout_width="0dp"

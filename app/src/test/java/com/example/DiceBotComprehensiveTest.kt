@@ -59,6 +59,7 @@ class DiceBotComprehensiveTest {
     fun `app name and notification icon drawables exist`() {
         assertEquals("Stake", app.getString(R.string.app_name))
         assertNotNull(ContextCompat.getDrawable(app, R.drawable.dicebot_logo))
+        assertNotNull(ContextCompat.getDrawable(app, R.drawable.ic_notif_s_badge))
         assertNotNull(ContextCompat.getDrawable(app, R.drawable.ic_stat_s_logo))
         assertNotNull(ContextCompat.getDrawable(app, R.drawable.ic_stat_transparent))
         assertNotNull(ContextCompat.getDrawable(app, R.drawable.bg_notif_stop_btn))

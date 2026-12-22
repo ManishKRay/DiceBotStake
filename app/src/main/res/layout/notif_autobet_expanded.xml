@@ -17,12 +17,12 @@
 
         <ImageView
             android:id="@+id/notif_exp_logo"
-            android:layout_width="24dp"
-            android:layout_height="24dp"
+            android:layout_width="26dp"
+            android:layout_height="26dp"
             android:layout_marginEnd="6dp"
             android:contentDescription="Stake logo"
             android:scaleType="fitCenter"
-            android:src="@drawable/dicebot_logo" />
+            android:src="@drawable/ic_notif_s_badge" />
 
         <TextView
             android:id="@+id/notif_exp_dot"

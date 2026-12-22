@@ -9,7 +9,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
@@ -126,6 +125,7 @@ class BackgroundBotService : Service() {
         private const val LEGACY_CHANNEL_ID = "stake_bg_live_v1"
         private const val LEGACY_CHANNEL_QUIET_ID = "stake_bg_quiet_v1"
         const val NOTIFICATION_ID = 4102
+        private const val STAKE_NOTIF_ACCENT_COLOR = 0xFF1475E1.toInt()
 
         const val ACTION_START = "com.example.stake.ACTION_START_BG"
         const val ACTION_UPDATE = "com.example.stake.ACTION_UPDATE_BG"
@@ -212,7 +212,6 @@ class BackgroundBotService : Service() {
             channelId: String,
             smallIconRes: Int,
             priority: Int,
-            largeLogo: Bitmap?,
             graphBitmap: Bitmap,
             openPending: PendingIntent,
             stopPending: PendingIntent
@@ -223,7 +222,7 @@ class BackgroundBotService : Service() {
             val expandedStats = "${payload.wins}W / ${payload.losses}L • Grey ${payload.curStreak} (Max ${payload.maxStreak}) • Bal ${payload.balanceText} • Wag ${payload.wageredText}"
 
             val compactViews = RemoteViews(context.packageName, R.layout.notif_autobet_compact).apply {
-                setImageViewResource(R.id.notif_compact_logo, R.drawable.dicebot_logo)
+                setImageViewResource(R.id.notif_compact_logo, R.drawable.ic_notif_s_badge)
                 setTextColor(R.id.notif_live_dot, accentColor)
                 setTextViewText(R.id.notif_compact_title, "Stake")
                 setTextViewText(R.id.notif_compact_profit, profitLabel)
@@ -233,7 +232,7 @@ class BackgroundBotService : Service() {
             }
 
             val expandedViews = RemoteViews(context.packageName, R.layout.notif_autobet_expanded).apply {
-                setImageViewResource(R.id.notif_exp_logo, R.drawable.dicebot_logo)
+                setImageViewResource(R.id.notif_exp_logo, R.drawable.ic_notif_s_badge)
                 setTextColor(R.id.notif_exp_dot, accentColor)
                 setTextViewText(R.id.notif_exp_title, payload.title)
                 setTextViewText(R.id.notif_exp_profit, profitLabel)
@@ -245,8 +244,7 @@ class BackgroundBotService : Service() {
 
             return NotificationCompat.Builder(context, channelId)
                 .setSmallIcon(smallIconRes)
-                .setLargeIcon(largeLogo)
-                .setColor(0xFF13181C.toInt())
+                .setColor(STAKE_NOTIF_ACCENT_COLOR)
                 .setContentTitle("Stake • $profitLabel")
                 .setContentText(compactStats)
                 .setSubText("Live AutoBet")
@@ -301,10 +299,6 @@ class BackgroundBotService : Service() {
                 curStreak = payload.curStreak,
                 maxStreak = payload.maxStreak
             )
-            val largeLogo: Bitmap? = runCatching {
-                BitmapFactory.decodeResource(context.resources, R.drawable.dicebot_logo)
-            }.getOrNull()
-
             val channelId = if (payload.showStatusIcon) CHANNEL_ID else CHANNEL_QUIET_ID
             val smallIconRes = if (payload.showStatusIcon) R.drawable.ic_stat_s_logo else R.drawable.ic_stat_transparent
             val priority = if (payload.showStatusIcon) NotificationCompat.PRIORITY_DEFAULT else NotificationCompat.PRIORITY_LOW
@@ -315,7 +309,6 @@ class BackgroundBotService : Service() {
                 channelId = channelId,
                 smallIconRes = smallIconRes,
                 priority = priority,
-                largeLogo = largeLogo,
                 graphBitmap = graphBitmap,
                 openPending = openPending,
                 stopPending = stopPending
@@ -323,8 +316,7 @@ class BackgroundBotService : Service() {
 
             return NotificationCompat.Builder(context, channelId)
                 .setSmallIcon(smallIconRes)
-                .setLargeIcon(largeLogo)
-                .setColor(0xFF13181C.toInt())
+                .setColor(STAKE_NOTIF_ACCENT_COLOR)
                 .setContentTitle(publicVersion.extras.getString(Notification.EXTRA_TITLE))
                 .setContentText(publicVersion.extras.getString(Notification.EXTRA_TEXT))
                 .setSubText("Live AutoBet")
