@@ -38,7 +38,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AllInclusive
 import androidx.compose.material.icons.filled.BarChart
-import androidx.compose.material.icons.filled.Lightbulb
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Style
 import androidx.compose.material.icons.filled.Tune
@@ -595,12 +594,10 @@ private fun AutoArrowAGlyph() {
 @Composable
 fun StakeBottomBar(
     statsVisible: Boolean,
-    suggestionEnabled: Boolean = false,
     balanceHidden: Boolean = false,
     settingsMenuOpen: Boolean = false,
     onSettingsClick: () -> Unit,
     onToggleStatsClick: () -> Unit,
-    onToggleSuggestClick: () -> Unit = {},
     onToggleBalanceHidden: () -> Unit = {},
     onBotSettingsClick: () -> Unit = {},
     modifier: Modifier = Modifier
@@ -635,17 +632,6 @@ fun StakeBottomBar(
                 contentDescription = "Toggle Live Stats",
                 tint = if (statsVisible) StakeTextPrimary else StakeTextMuted,
                 modifier = Modifier.size(24.dp)
-            )
-        }
-        IconButton(
-            onClick = onToggleSuggestClick,
-            modifier = Modifier.testTag("toggle_suggest_button")
-        ) {
-            Icon(
-                imageVector = Icons.Filled.Lightbulb,
-                contentDescription = "Toggle Suggestions",
-                tint = if (suggestionEnabled) StakeBluePrimary else StakeTextMuted,
-                modifier = Modifier.size(21.dp)
             )
         }
         IconButton(

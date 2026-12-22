@@ -11,9 +11,12 @@ import com.example.data.StakeApiClient
 import com.example.model.AutoBetConfig
 import com.example.model.BetMode
 import com.example.model.BotStrategy
+import com.example.model.LossSoundOption
 import com.example.model.MultiplierSettings
 import com.example.model.RollCondition
+import com.example.model.StreakSoundOption
 import com.example.model.SupportedCoins
+import com.example.model.WinSoundOption
 import com.example.model.calculateGreyToBust
 import com.example.model.formatMultCompact
 import com.example.model.formatRiskPercent
@@ -50,12 +53,16 @@ class DiceBotComprehensiveTest {
 
     @Test
     fun `app name and notification icon drawables exist`() {
-        assertEquals("DiceBotStake", app.getString(R.string.app_name))
+        assertEquals("Stake", app.getString(R.string.app_name))
         assertNotNull(ContextCompat.getDrawable(app, R.drawable.dicebot_logo))
-        assertNotNull(ContextCompat.getDrawable(app, R.drawable.ic_stat_dicebot))
-        assertNotNull(ContextCompat.getDrawable(app, R.drawable.ic_stat_dot))
+        assertNotNull(ContextCompat.getDrawable(app, R.drawable.ic_stat_s_logo))
         assertNotNull(ContextCompat.getDrawable(app, R.drawable.ic_stat_transparent))
         assertNotNull(ContextCompat.getDrawable(app, R.drawable.bg_notif_stop_btn))
+        assertNotNull(ContextCompat.getDrawable(app, R.drawable.ic_social_github))
+        assertNotNull(ContextCompat.getDrawable(app, R.drawable.ic_social_instagram))
+        assertNotNull(ContextCompat.getDrawable(app, R.drawable.ic_social_facebook))
+        assertNotNull(ContextCompat.getDrawable(app, R.drawable.ic_social_youtube))
+        assertNotNull(ContextCompat.getDrawable(app, R.drawable.ic_social_kick))
     }
 
     @Test
@@ -97,6 +104,10 @@ class DiceBotComprehensiveTest {
         val endpoints = StakeApiClient.candidateEndpoints("stake.jp")
         assertTrue(endpoints.contains("https://stake.jp/_api/graphql"))
         assertTrue(endpoints.contains("https://api.stake.jp/graphql"))
+        val fallbacks = StakeApiClient.fallbackMirrorsFor("stake.jp")
+        assertEquals("stake.jp", fallbacks.first())
+        assertTrue(fallbacks.contains("stake.bet"))
+        assertTrue(fallbacks.contains("stake.com"))
 
         val json = StakeApiClient.buildDiceRollPayloadJson(
             operationName = "DiceRoll",
@@ -115,12 +126,11 @@ class DiceBotComprehensiveTest {
     }
 
     @Test
-    fun `SoundEffectsPlayer handles win, loss, and streak alert safely on JVM`() {
-        SoundEffectsPlayer.playRollResult(isWin = true, volume = 0.0f)
-        SoundEffectsPlayer.playRollResult(isWin = false, volume = 0.0f)
-        SoundEffectsPlayer.playRollResult(isWin = true, volume = 0.6f)
-        SoundEffectsPlayer.playRollResult(isWin = false, volume = 0.6f)
-        SoundEffectsPlayer.playStreakAlert(volume = 0.9f)
+    fun `SoundEffectsPlayer handles all win, loss, streak sound options and vibration safely on JVM`() {
+        WinSoundOption.entries.forEach { SoundEffectsPlayer.playWin(it, 0.7f) }
+        LossSoundOption.entries.forEach { SoundEffectsPlayer.playLoss(it, 0.7f) }
+        StreakSoundOption.entries.forEach { SoundEffectsPlayer.playStreakAlert(it, 0.9f) }
+        SoundEffectsPlayer.triggerStreakVibration(app)
     }
 
     @Test
@@ -232,6 +242,12 @@ class DiceBotComprehensiveTest {
             suggestionEnabled = true,
             suggestionStreakTarget = 12,
             soundVolume = 0.45f,
+            winSound = WinSoundOption.COIN,
+            lossSound = LossSoundOption.DROP,
+            streakSound = StreakSoundOption.SIREN,
+            streakVibrationEnabled = false,
+            stopAutoBetOnStreakEnabled = true,
+            stopAutoBetStreakTarget = 7,
             notifStatusIconEnabled = false,
             notifPanelEnabled = false
         )
@@ -279,6 +295,12 @@ class DiceBotComprehensiveTest {
         assertTrue(loadedSettings.suggestionEnabled)
         assertEquals(12, loadedSettings.suggestionStreakTarget)
         assertEquals(0.45f, loadedSettings.soundVolume, 0.001f)
+        assertEquals(WinSoundOption.COIN, loadedSettings.winSound)
+        assertEquals(LossSoundOption.DROP, loadedSettings.lossSound)
+        assertEquals(StreakSoundOption.SIREN, loadedSettings.streakSound)
+        assertFalse(loadedSettings.streakVibrationEnabled)
+        assertTrue(loadedSettings.stopAutoBetOnStreakEnabled)
+        assertEquals(7, loadedSettings.stopAutoBetStreakTarget)
         assertFalse(loadedSettings.notifStatusIconEnabled)
         assertFalse(loadedSettings.notifPanelEnabled)
 
@@ -352,9 +374,13 @@ class DiceBotComprehensiveTest {
         )
         val notifOn = BackgroundBotService.buildStatsNotification(app, payloadWithIcon)
         assertEquals(Notification.VISIBILITY_PUBLIC, notifOn.visibility)
+        assertEquals("stake_bg_live_v2", notifOn.channelId)
         assertEquals(BackgroundBotService.CHANNEL_ID, notifOn.channelId)
-        assertEquals(R.drawable.ic_stat_dot, notifOn.smallIcon.resId)
-        assertEquals("DiceBotStake • +12.50 INR", notifOn.extras.getString(Notification.EXTRA_TITLE))
+        assertNotNull(notifOn.publicVersion)
+        assertEquals(Notification.VISIBILITY_PUBLIC, notifOn.publicVersion.visibility)
+        assertTrue((notifOn.flags and Notification.FLAG_ONGOING_EVENT) != 0)
+        assertEquals(R.drawable.ic_stat_s_logo, notifOn.smallIcon.resId)
+        assertEquals("Stake • +12.50 INR", notifOn.extras.getString(Notification.EXTRA_TITLE))
         assertTrue(notifOn.extras.getString(Notification.EXTRA_TEXT).orEmpty().contains("14W/9L"))
         assertNotNull(notifOn.contentView)
         assertNotNull(notifOn.bigContentView)
@@ -363,24 +389,12 @@ class DiceBotComprehensiveTest {
 
         val payloadNoIcon = payloadWithIcon.copy(showStatusIcon = false)
         val notifOff = BackgroundBotService.buildStatsNotification(app, payloadNoIcon)
+        assertEquals("stake_bg_quiet_v2", notifOff.channelId)
         assertEquals(BackgroundBotService.CHANNEL_QUIET_ID, notifOff.channelId)
+        assertNotNull(notifOff.publicVersion)
         assertEquals(R.drawable.ic_stat_transparent, notifOff.smallIcon.resId)
         assertEquals(Notification.VISIBILITY_PUBLIC, notifOff.visibility)
         assertEquals("Stop Autobet", notifOff.actions?.first()?.title?.toString())
-
-        // Verify Grey Streak Alert posts on high-priority channel safely
-        BackgroundBotService.showGreyStreakNotification(
-            context = app,
-            streak = 5,
-            target = 5,
-            showStatusIcon = true
-        )
-        val mgr = app.getSystemService(android.app.NotificationManager::class.java)
-        val streakShadow = org.robolectric.Shadows.shadowOf(mgr)
-        val streakNotif = streakShadow.getNotification(BackgroundBotService.STREAK_NOTIFICATION_ID)
-        assertNotNull(streakNotif)
-        assertEquals(BackgroundBotService.STREAK_CHANNEL_ID, streakNotif.channelId)
-        assertEquals(Notification.VISIBILITY_PUBLIC, streakNotif.visibility)
 
         val roundTrip = BackgroundBotService.payloadFromIntent(
             Intent().apply {
@@ -477,6 +491,13 @@ class DiceBotComprehensiveTest {
         assertEquals(0, vm.uiState.value.sessionWins)
         assertEquals(0, vm.uiState.value.sessionLosses)
         assertEquals(0.0, vm.uiState.value.sessionProfit, 0.0001)
+
+        // stopAutoBet must not display any in-app statusBanner notification
+        vm.dismissBanner()
+        vm.stopAutoBet()
+        assertFalse(vm.uiState.value.isAutoRunning)
+        assertEquals(null, vm.uiState.value.statusBanner)
+        assertTrue(vm.uiState.value.notifications.isEmpty())
 
         // Creating a fresh ViewModel restores saved state!
         val restored = DiceViewModel(app)

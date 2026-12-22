@@ -41,6 +41,27 @@ enum class SuggestionMode(val label: String) {
     SELECTED_FIXED("Selected")
 }
 
+enum class WinSoundOption(val label: String) {
+    CHIME("Chime"),
+    BELL("Bell"),
+    COIN("Coin"),
+    NONE("Off")
+}
+
+enum class LossSoundOption(val label: String) {
+    THUD("Thud"),
+    DROP("Drop"),
+    BUZZ("Buzz"),
+    NONE("Off")
+}
+
+enum class StreakSoundOption(val label: String) {
+    ALARM("Alarm"),
+    SIREN("Siren"),
+    BEEP("Beep"),
+    NONE("Off")
+}
+
 data class MultiplierSettings(
     val houseEdgePercent: Double = 1.0,        // Default 1.00% edge
     val customMultiplierOverride: Boolean = false,
@@ -61,9 +82,15 @@ data class MultiplierSettings(
     val suggestionSelectedMult: Double = 2.0,  // Selected multiplier for bust/fix helper
     val suggestionAutoFixOnBust: Boolean = false,
     val soundVolume: Float = 0.0f,             // 0.0 = muted (blue thumb at left), 0..1
+    val winSound: WinSoundOption = WinSoundOption.CHIME,
+    val lossSound: LossSoundOption = LossSoundOption.THUD,
+    val streakSound: StreakSoundOption = StreakSoundOption.ALARM,
+    val streakVibrationEnabled: Boolean = true, // Vibrate on every loss >= target (e.g. 5, 6, 7...)
+    val stopAutoBetOnStreakEnabled: Boolean = false, // Stop AutoBet when grey streak hits target
+    val stopAutoBetStreakTarget: Int = 5,       // Grey loss count at which AutoBet stops
     val hotkeysEnabled: Boolean = false,
     val maxBetEnabled: Boolean = false,
-    val notifStatusIconEnabled: Boolean = true, // Small icon beside clock
+    val notifStatusIconEnabled: Boolean = true, // Small circular S icon beside clock
     val notifPanelEnabled: Boolean = true       // Ongoing AutoBet notification panel & lock screen card
 )
 

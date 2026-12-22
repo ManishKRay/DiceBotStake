@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "DiceBotStake"
+rootProject.name = "Stake"
 
 include(":app")

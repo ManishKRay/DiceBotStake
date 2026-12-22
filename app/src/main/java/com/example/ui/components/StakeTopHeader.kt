@@ -77,7 +77,6 @@ fun StakeTopHeader(
     onSelectCoin: (CoinInfo) -> Unit,
     onToggleBalanceHidden: () -> Unit,
     onWalletClick: () -> Unit,
-    onNotificationsClick: () -> Unit,
     onProfileClick: () -> Unit,
     onStreakClick: () -> Unit = onLogoClick,
     modifier: Modifier = Modifier
@@ -116,10 +115,12 @@ fun StakeTopHeader(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        // Left: Embedded Current / Max Grey Streak badge
+        // Left: Embedded Current / Max Grey Streak badge (shifted slightly right for balance)
         Box(
-            modifier = Modifier.weight(1f),
-            contentAlignment = Alignment.CenterStart
+            modifier = Modifier
+                .weight(1f)
+                .padding(start = 6.dp, end = 4.dp),
+            contentAlignment = Alignment.Center
         ) {
             Row(
                 modifier = Modifier

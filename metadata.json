@@ -1,6 +1,6 @@
 {
-  "name": "DiceBotStake",
-  "description": "Minimal dice bot with direct mirror API login, 25-coin dropdown wallet, zero-balance stepping, background screen-off execution, live profit chart, grey streak alerts, and Bal Bust calculator",
+  "name": "Stake",
+  "description": "Minimal dice bot with direct mirror API login, 25-coin dropdown wallet, zero-balance stepping, background screen-off execution, live profit chart, customizable sounds, grey streak vibration alerts, and Bal Bust calculator",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

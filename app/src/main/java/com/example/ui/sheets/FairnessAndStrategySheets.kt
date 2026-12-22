@@ -181,7 +181,7 @@ fun StrategyBottomSheet(
                             stopOnProfit = stopProfit.toDoubleOrNull() ?: 0.0,
                             stopOnLoss = stopLoss.toDoubleOrNull() ?: 0.0,
                             switchConditionEveryNLosses = 0,
-                            maxConsecutiveLosses = 0
+                            maxConsecutiveLosses = autoConfig.maxConsecutiveLosses
                         )
                     )
                     onDismiss()

@@ -1,48 +1,76 @@
 package com.example.audio
 
+import android.content.Context
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
+import android.os.Build
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
+import com.example.model.LossSoundOption
+import com.example.model.StreakSoundOption
+import com.example.model.WinSoundOption
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.sin
 
 /**
- * Generates crisp, unmistakable PCM tones via AudioTrack so Green (win) and Grey (loss)
- * sound completely different with zero lag during fast AutoBet rolls.
+ * Synthesizes distinct PCM tones via AudioTrack for selectable Green (win), Grey (loss),
+ * and Streak alert sounds, plus repeating streak vibration alerts (e.g., on 5, 6, 7...).
  */
 object SoundEffectsPlayer {
 
     private const val SAMPLE_RATE = 44100
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
-    // Bright ascending two-note chime (E5 -> B5) for Green / Win
-    private val winPcm: ShortArray by lazy {
-        val part1 = synthTone(freqHz = 659.25, durationMs = 75, wave = Wave.SINE, gain = 0.55)
-        val part2 = synthTone(freqHz = 987.77, durationMs = 125, wave = Wave.SINE, gain = 0.65, harmonic = 0.22)
-        part1 + part2
+    private enum class Wave { SINE, TRIANGLE, SQUARE }
+
+    // ---- Win (Green) sound options ----
+    private val winChimePcm: ShortArray by lazy {
+        synthTone(659.25, 70, Wave.SINE, 0.55) +
+            synthTone(987.77, 120, Wave.SINE, 0.65, harmonic = 0.22)
+    }
+    private val winBellPcm: ShortArray by lazy {
+        synthTone(1046.50, 175, Wave.SINE, 0.62, harmonic = 0.40)
+    }
+    private val winCoinPcm: ShortArray by lazy {
+        synthTone(987.77, 55, Wave.SINE, 0.58) +
+            synthTone(1318.51, 130, Wave.SINE, 0.65, harmonic = 0.15)
     }
 
-    // Low muted descending thud (B3 -> E3) for Grey / Loss
-    private val lossPcm: ShortArray by lazy {
-        val part1 = synthTone(freqHz = 233.08, durationMs = 75, wave = Wave.TRIANGLE, gain = 0.50)
-        val part2 = synthTone(freqHz = 155.56, durationMs = 110, wave = Wave.TRIANGLE, gain = 0.48)
-        part1 + part2
+    // ---- Loss (Grey) sound options ----
+    private val lossThudPcm: ShortArray by lazy {
+        synthTone(233.08, 70, Wave.TRIANGLE, 0.52) +
+            synthTone(155.56, 110, Wave.TRIANGLE, 0.50)
+    }
+    private val lossDropPcm: ShortArray by lazy {
+        synthSweep(360.0, 120.0, 170, Wave.SINE, 0.55)
+    }
+    private val lossBuzzPcm: ShortArray by lazy {
+        synthTone(146.83, 140, Wave.SQUARE, 0.26)
     }
 
-    // Urgent triple-pulse alert chime for Grey Loss Streak threshold (default 5 losses)
-    private val streakAlertPcm: ShortArray by lazy {
+    // ---- Grey Streak Alert sound options ----
+    private val streakAlarmPcm: ShortArray by lazy {
         val gap = ShortArray((SAMPLE_RATE * 55) / 1000)
-        val p1 = synthTone(freqHz = 880.0, durationMs = 95, wave = Wave.SINE, gain = 0.78, harmonic = 0.28)
-        val p2 = synthTone(freqHz = 1174.66, durationMs = 95, wave = Wave.SINE, gain = 0.82, harmonic = 0.28)
-        val p3 = synthTone(freqHz = 880.0, durationMs = 160, wave = Wave.SINE, gain = 0.85, harmonic = 0.30)
-        p1 + gap + p2 + gap + p3
+        synthTone(880.0, 90, Wave.SINE, 0.80, harmonic = 0.28) + gap +
+            synthTone(1174.66, 90, Wave.SINE, 0.84, harmonic = 0.28) + gap +
+            synthTone(880.0, 150, Wave.SINE, 0.86, harmonic = 0.30)
     }
-
-    private enum class Wave { SINE, TRIANGLE }
+    private val streakSirenPcm: ShortArray by lazy {
+        synthSweep(620.0, 1280.0, 160, Wave.TRIANGLE, 0.72) +
+            synthSweep(1280.0, 620.0, 170, Wave.TRIANGLE, 0.72)
+    }
+    private val streakBeepPcm: ShortArray by lazy {
+        val gap = ShortArray((SAMPLE_RATE * 50) / 1000)
+        val b = synthTone(1000.0, 80, Wave.SINE, 0.82)
+        b + gap + b
+    }
 
     private fun synthTone(
         freqHz: Double,
@@ -65,18 +93,53 @@ object SoundEffectsPlayer {
                 }
                 Wave.TRIANGLE -> {
                     val p = (t * freqHz) % 1.0
-                    4.0 * kotlin.math.abs(p - 0.5) - 1.0
+                    4.0 * abs(p - 0.5) - 1.0
                 }
+                Wave.SQUARE -> if (sin(phase) >= 0.0) 1.0 else -1.0
             }
             val env = when {
                 i < attack -> i.toDouble() / attack.toDouble()
                 i > count - release -> (count - i).toDouble() / release.toDouble()
                 else -> 1.0
             }.coerceIn(0.0, 1.0)
-            val sample = (baseSample * env * gain * Short.MAX_VALUE)
+            out[i] = (baseSample * env * gain * Short.MAX_VALUE)
                 .toInt()
                 .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
-            out[i] = sample.toShort()
+                .toShort()
+        }
+        return out
+    }
+
+    private fun synthSweep(
+        startHz: Double,
+        endHz: Double,
+        durationMs: Int,
+        wave: Wave,
+        gain: Double
+    ): ShortArray {
+        val count = (SAMPLE_RATE * durationMs) / 1000
+        val out = ShortArray(count)
+        val attack = (count * 0.08).toInt().coerceAtLeast(1)
+        val release = (count * 0.25).toInt().coerceAtLeast(1)
+        var phase = 0.0
+        for (i in 0 until count) {
+            val frac = i.toDouble() / count.coerceAtLeast(1)
+            val freq = startHz + (endHz - startHz) * frac
+            phase += 2.0 * PI * freq / SAMPLE_RATE
+            val baseSample = when (wave) {
+                Wave.SINE -> sin(phase)
+                Wave.TRIANGLE -> 2.0 / PI * kotlin.math.asin(sin(phase))
+                Wave.SQUARE -> if (sin(phase) >= 0.0) 1.0 else -1.0
+            }
+            val env = when {
+                i < attack -> i.toDouble() / attack.toDouble()
+                i > count - release -> (count - i).toDouble() / release.toDouble()
+                else -> 1.0
+            }.coerceIn(0.0, 1.0)
+            out[i] = (baseSample * env * gain * Short.MAX_VALUE)
+                .toInt()
+                .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
+                .toShort()
         }
         return out
     }
@@ -116,19 +179,56 @@ object SoundEffectsPlayer {
         }
     }
 
-    fun playRollResult(isWin: Boolean, volume: Float) {
-        playPcm(
-            pcm = if (isWin) winPcm else lossPcm,
-            volume = volume,
-            usage = AudioAttributes.USAGE_GAME
-        )
+    fun playWin(option: WinSoundOption, volume: Float) {
+        val pcm = when (option) {
+            WinSoundOption.CHIME -> winChimePcm
+            WinSoundOption.BELL -> winBellPcm
+            WinSoundOption.COIN -> winCoinPcm
+            WinSoundOption.NONE -> return
+        }
+        playPcm(pcm, volume, AudioAttributes.USAGE_GAME)
     }
 
-    fun playStreakAlert(volume: Float = 0.90f) {
-        playPcm(
-            pcm = streakAlertPcm,
-            volume = volume.coerceAtLeast(0.75f),
-            usage = AudioAttributes.USAGE_NOTIFICATION_EVENT
-        )
+    fun playLoss(option: LossSoundOption, volume: Float) {
+        val pcm = when (option) {
+            LossSoundOption.THUD -> lossThudPcm
+            LossSoundOption.DROP -> lossDropPcm
+            LossSoundOption.BUZZ -> lossBuzzPcm
+            LossSoundOption.NONE -> return
+        }
+        playPcm(pcm, volume, AudioAttributes.USAGE_GAME)
+    }
+
+    fun playStreakAlert(option: StreakSoundOption, volume: Float = 0.90f) {
+        val pcm = when (option) {
+            StreakSoundOption.ALARM -> streakAlarmPcm
+            StreakSoundOption.SIREN -> streakSirenPcm
+            StreakSoundOption.BEEP -> streakBeepPcm
+            StreakSoundOption.NONE -> return
+        }
+        playPcm(pcm, volume.coerceAtLeast(0.75f), AudioAttributes.USAGE_NOTIFICATION_EVENT)
+    }
+
+    fun playRollResult(isWin: Boolean, volume: Float) {
+        if (isWin) playWin(WinSoundOption.CHIME, volume) else playLoss(LossSoundOption.THUD, volume)
+    }
+
+    fun triggerStreakVibration(context: Context) {
+        runCatching {
+            val vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val vm = context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
+                vm?.defaultVibrator
+            } else {
+                @Suppress("DEPRECATION")
+                context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+            } ?: return
+            if (!vibrator.hasVibrator()) return
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                vibrator.vibrate(VibrationEffect.createOneShot(200L, VibrationEffect.DEFAULT_AMPLITUDE))
+            } else {
+                @Suppress("DEPRECATION")
+                vibrator.vibrate(200L)
+            }
+        }
     }
 }

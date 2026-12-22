@@ -5,10 +5,13 @@ import android.content.SharedPreferences
 import com.example.model.AutoBetConfig
 import com.example.model.BetMode
 import com.example.model.BotStrategy
+import com.example.model.LossSoundOption
 import com.example.model.MultiplierSettings
 import com.example.model.RollCondition
+import com.example.model.StreakSoundOption
 import com.example.model.SuggestionMode
 import com.example.model.SupportedCoins
+import com.example.model.WinSoundOption
 
 /**
  * Persists all user settings, login credentials, cached balances, AutoBet configuration,
@@ -40,6 +43,12 @@ class SettingsRepository(context: Context) {
             .putFloat(KEY_SUGG_SELECTED_MULT, settings.suggestionSelectedMult.toFloat())
             .putBoolean(KEY_SUGG_AUTO_FIX, settings.suggestionAutoFixOnBust)
             .putFloat(KEY_SOUND_VOLUME, settings.soundVolume)
+            .putString(KEY_WIN_SOUND, settings.winSound.name)
+            .putString(KEY_LOSS_SOUND, settings.lossSound.name)
+            .putString(KEY_STREAK_SOUND, settings.streakSound.name)
+            .putBoolean(KEY_STREAK_VIBRATION, settings.streakVibrationEnabled)
+            .putBoolean(KEY_STOP_AUTO_STREAK_ENABLED, settings.stopAutoBetOnStreakEnabled)
+            .putInt(KEY_STOP_AUTO_STREAK_TARGET, settings.stopAutoBetStreakTarget)
             .putBoolean(KEY_HOTKEYS_ENABLED, settings.hotkeysEnabled)
             .putBoolean(KEY_MAX_BET_ENABLED, settings.maxBetEnabled)
             .putBoolean(KEY_NOTIF_STATUS_ICON, settings.notifStatusIconEnabled)
@@ -59,6 +68,16 @@ class SettingsRepository(context: Context) {
         val modeName = prefs.getString(KEY_SUGG_MODE, SuggestionMode.DOUBLE_ON_LOSS.name)
         val mode = SuggestionMode.entries.firstOrNull { it.name == modeName }
             ?: SuggestionMode.DOUBLE_ON_LOSS
+
+        val winSoundName = prefs.getString(KEY_WIN_SOUND, WinSoundOption.CHIME.name)
+        val winSound = WinSoundOption.entries.firstOrNull { it.name == winSoundName }
+            ?: WinSoundOption.CHIME
+        val lossSoundName = prefs.getString(KEY_LOSS_SOUND, LossSoundOption.THUD.name)
+        val lossSound = LossSoundOption.entries.firstOrNull { it.name == lossSoundName }
+            ?: LossSoundOption.THUD
+        val streakSoundName = prefs.getString(KEY_STREAK_SOUND, StreakSoundOption.ALARM.name)
+        val streakSound = StreakSoundOption.entries.firstOrNull { it.name == streakSoundName }
+            ?: StreakSoundOption.ALARM
 
         return MultiplierSettings(
             houseEdgePercent = prefs.getFloat(KEY_HOUSE_EDGE, 1.0f).toDouble(),
@@ -80,6 +99,12 @@ class SettingsRepository(context: Context) {
             suggestionSelectedMult = prefs.getFloat(KEY_SUGG_SELECTED_MULT, 2.0f).toDouble().coerceAtLeast(1.0102),
             suggestionAutoFixOnBust = prefs.getBoolean(KEY_SUGG_AUTO_FIX, false),
             soundVolume = prefs.getFloat(KEY_SOUND_VOLUME, 0.0f).coerceIn(0f, 1f),
+            winSound = winSound,
+            lossSound = lossSound,
+            streakSound = streakSound,
+            streakVibrationEnabled = prefs.getBoolean(KEY_STREAK_VIBRATION, true),
+            stopAutoBetOnStreakEnabled = prefs.getBoolean(KEY_STOP_AUTO_STREAK_ENABLED, false),
+            stopAutoBetStreakTarget = prefs.getInt(KEY_STOP_AUTO_STREAK_TARGET, 5).coerceIn(1, 99),
             hotkeysEnabled = prefs.getBoolean(KEY_HOTKEYS_ENABLED, false),
             maxBetEnabled = prefs.getBoolean(KEY_MAX_BET_ENABLED, false),
             notifStatusIconEnabled = prefs.getBoolean(KEY_NOTIF_STATUS_ICON, true),
@@ -247,6 +272,12 @@ class SettingsRepository(context: Context) {
         const val KEY_SUGG_SELECTED_MULT = "sugg_selected_mult"
         const val KEY_SUGG_AUTO_FIX = "sugg_auto_fix"
         const val KEY_SOUND_VOLUME = "sound_volume"
+        const val KEY_WIN_SOUND = "win_sound"
+        const val KEY_LOSS_SOUND = "loss_sound"
+        const val KEY_STREAK_SOUND = "streak_sound"
+        const val KEY_STREAK_VIBRATION = "streak_vibration"
+        const val KEY_STOP_AUTO_STREAK_ENABLED = "stop_auto_streak_enabled"
+        const val KEY_STOP_AUTO_STREAK_TARGET = "stop_auto_streak_target"
         const val KEY_HOTKEYS_ENABLED = "hotkeys_enabled"
         const val KEY_MAX_BET_ENABLED = "max_bet_enabled"
         const val KEY_NOTIF_STATUS_ICON = "notif_status_icon"

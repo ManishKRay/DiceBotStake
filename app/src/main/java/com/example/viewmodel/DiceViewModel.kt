@@ -54,7 +54,10 @@ class DiceViewModel(application: Application) : AndroidViewModel(application) {
     init {
         val cfg = _uiState.value.apiConfig
         if (cfg.apiToken.isNotBlank()) {
-            connectStakeApi(cfg.mirrorDomain, cfg.apiToken, silent = true)
+            viewModelScope.launch {
+                delay(350L)
+                connectStakeApi(cfg.mirrorDomain, cfg.apiToken, silent = true)
+            }
         }
         startAutoBalanceRefreshLoop()
     }
@@ -147,10 +150,7 @@ class DiceViewModel(application: Application) : AndroidViewModel(application) {
                 isLiveMode = false
             ),
             balanceHidden = settingsRepo.loadBalanceHidden(),
-            notifications = listOf(
-                if (savedToken.isNotBlank()) "Saved API token found • Auto-syncing balance..."
-                else "Tap Profile icon to connect your API token and sync balances."
-            )
+            notifications = emptyList()
         )
     }
 
@@ -731,7 +731,12 @@ class DiceViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun playRollTone(isWin: Boolean, volume: Float) {
-        SoundEffectsPlayer.playRollResult(isWin = isWin, volume = volume)
+        val settings = _uiState.value.settings
+        if (isWin) {
+            SoundEffectsPlayer.playWin(settings.winSound, volume)
+        } else {
+            SoundEffectsPlayer.playLoss(settings.lossSound, volume)
+        }
     }
 
     private fun hasNotificationPermission(): Boolean {
@@ -744,7 +749,7 @@ class DiceViewModel(application: Application) : AndroidViewModel(application) {
     private fun buildBgPayload(state: DiceUiState): BackgroundStatsPayload {
         val sign = if (state.sessionProfit >= 0.0) "+" else ""
         return BackgroundStatsPayload(
-            title = "DiceBotStake • Live AutoBet",
+            title = "Stake • Live AutoBet",
             profitText = "$sign${SupportedCoins.formatAmount(state.sessionProfit, state.activeCoin)}",
             isPositive = state.sessionProfit >= 0.0,
             wageredText = SupportedCoins.formatAmount(state.sessionWagered, state.activeCoin),
@@ -900,15 +905,22 @@ class DiceViewModel(application: Application) : AndroidViewModel(application) {
 
                 // Stop conditions
                 if (cfg.stopOnProfit > 0 && current.sessionProfit >= cfg.stopOnProfit) {
-                    stopAutoBet("AutoBet stopped: Profit target reached!")
+                    stopAutoBet()
                     break
                 }
                 if (cfg.stopOnLoss > 0 && current.sessionProfit <= -abs(cfg.stopOnLoss)) {
-                    stopAutoBet("AutoBet stopped: Stop-loss limit hit.")
+                    stopAutoBet()
+                    break
+                }
+                if (current.settings.stopAutoBetOnStreakEnabled &&
+                    current.settings.stopAutoBetStreakTarget > 0 &&
+                    current.consecutiveLosses >= current.settings.stopAutoBetStreakTarget
+                ) {
+                    stopAutoBet()
                     break
                 }
                 if (cfg.maxConsecutiveLosses > 0 && current.consecutiveLosses >= cfg.maxConsecutiveLosses) {
-                    stopAutoBet("AutoBet stopped: Max loss streak (${cfg.maxConsecutiveLosses}) reached.")
+                    stopAutoBet()
                     break
                 }
 
@@ -961,14 +973,13 @@ class DiceViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun stopAutoBet(message: String? = null) {
+    fun stopAutoBet() {
         autoBetJob?.cancel()
         autoBetJob = null
         _uiState.update {
             it.copy(
                 isAutoRunning = false,
-                isRolling = false,
-                statusBanner = message ?: it.statusBanner
+                isRolling = false
             )
         }
         BackgroundBotService.stop(getApplication())
@@ -1034,12 +1045,15 @@ class DiceViewModel(application: Application) : AndroidViewModel(application) {
                 onSuccess = { snapshot ->
                     val merged = SupportedCoins.all.associate { it.code to 0.0 }.toMutableMap()
                     snapshot.balances.forEach { (code, bal) -> merged[code] = bal }
+                    val workingMirror = snapshot.effectiveMirror.ifBlank { apiCfg.mirrorDomain }
+                    settingsRepo.saveMirrorDomain(workingMirror)
                     settingsRepo.saveCachedBalances(merged)
                     if (snapshot.username.isNotBlank()) settingsRepo.saveApiUsername(snapshot.username)
                     _uiState.update { s ->
                         s.copy(
                             balances = merged,
                             apiConfig = s.apiConfig.copy(
+                                mirrorDomain = workingMirror,
                                 isConnected = true,
                                 isLiveMode = true,
                                 isConnecting = false,
@@ -1059,8 +1073,7 @@ class DiceViewModel(application: Application) : AndroidViewModel(application) {
                                 isLiveMode = false,
                                 isConnecting = false,
                                 lastError = error.message ?: "Connection failed"
-                            ),
-                            statusBanner = error.message ?: "Connection failed on ${apiCfg.mirrorDomain}"
+                            )
                         )
                     }
                     false
@@ -1165,12 +1178,6 @@ class DiceViewModel(application: Application) : AndroidViewModel(application) {
                 shouldFireStreakNotif = true
                 firedStreakCount = nextStreak
             }
-            val newBanner = if (alert != null) alert else current.statusBanner
-            val updatedNotifs = if (shouldFireStreakNotif) {
-                (listOf(alert!!) + current.notifications).take(25)
-            } else {
-                current.notifications
-            }
 
             current.copy(
                 balances = updatedBalances,
@@ -1184,8 +1191,8 @@ class DiceViewModel(application: Application) : AndroidViewModel(application) {
                 consecutiveLosses = nextStreak,
                 maxConsecutiveLosses = nextMaxStreak,
                 bustAlertText = alert,
-                statusBanner = newBanner,
-                notifications = updatedNotifs,
+                statusBanner = null,
+                notifications = emptyList(),
                 isRolling = false
             )
         }
@@ -1193,18 +1200,14 @@ class DiceViewModel(application: Application) : AndroidViewModel(application) {
         val afterState = _uiState.value
         playRollTone(rollResult.isWin, afterState.settings.soundVolume)
 
-        if (shouldFireStreakNotif) {
-            SoundEffectsPlayer.playStreakAlert(maxOf(afterState.settings.soundVolume, 0.90f))
-        }
-
-        if (shouldFireStreakNotif && hasNotificationPermission() &&
-            (afterState.settings.notifPanelEnabled || afterState.settings.notifStatusIconEnabled)
-        ) {
-            BackgroundBotService.showGreyStreakNotification(
-                context = getApplication(),
-                streak = firedStreakCount,
-                target = streakTargetValue,
-                showStatusIcon = afterState.settings.notifStatusIconEnabled
+        val streakHitNow = !rollResult.isWin && streakTargetValue > 0 && afterState.consecutiveLosses >= streakTargetValue
+        if (streakHitNow) {
+            if (afterState.settings.streakVibrationEnabled) {
+                SoundEffectsPlayer.triggerStreakVibration(getApplication())
+            }
+            SoundEffectsPlayer.playStreakAlert(
+                option = afterState.settings.streakSound,
+                volume = maxOf(afterState.settings.soundVolume, 0.90f)
             )
         }
 
@@ -1274,6 +1277,8 @@ class DiceViewModel(application: Application) : AndroidViewModel(application) {
                     snapshot.balances.forEach { (code, amount) ->
                         mergedBalances[code] = amount
                     }
+                    val workingMirror = snapshot.effectiveMirror.ifBlank { cleanedMirror }
+                    settingsRepo.saveMirrorDomain(workingMirror)
                     settingsRepo.saveCachedBalances(mergedBalances)
                     if (snapshot.username.isNotBlank()) {
                         settingsRepo.saveApiUsername(snapshot.username)
@@ -1282,6 +1287,7 @@ class DiceViewModel(application: Application) : AndroidViewModel(application) {
                         state.copy(
                             balances = mergedBalances,
                             apiConfig = state.apiConfig.copy(
+                                mirrorDomain = workingMirror,
                                 isConnecting = false,
                                 isConnected = true,
                                 isLiveMode = true,
@@ -1289,8 +1295,8 @@ class DiceViewModel(application: Application) : AndroidViewModel(application) {
                                 lastError = null
                             ),
                             showApiLoginSheet = if (silent) state.showApiLoginSheet else false,
-                            statusBanner = if (silent) state.statusBanner else "Connected to $cleanedMirror as ${snapshot.username} (${snapshot.balances.size} coins synced)",
-                            notifications = listOf("API Connected: ${snapshot.username} on $cleanedMirror") + state.notifications.take(15)
+                            statusBanner = null,
+                            notifications = emptyList()
                         )
                     }
                 },
@@ -1303,7 +1309,7 @@ class DiceViewModel(application: Application) : AndroidViewModel(application) {
                                 isLiveMode = false,
                                 lastError = error.message ?: "Connection failed"
                             ),
-                            statusBanner = if (silent) state.statusBanner else (error.message ?: "Connection failed")
+                            statusBanner = null
                         )
                     }
                 }

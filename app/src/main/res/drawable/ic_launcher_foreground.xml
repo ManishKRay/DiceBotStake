@@ -3,6 +3,6 @@
     <item
         android:width="66dp"
         android:height="66dp"
-        android:drawable="@drawable/dicebotstake_s_logo_1797951765534"
+        android:drawable="@drawable/stake_s_logo_crisp_1797954555098"
         android:gravity="center" />
 </layer-list>

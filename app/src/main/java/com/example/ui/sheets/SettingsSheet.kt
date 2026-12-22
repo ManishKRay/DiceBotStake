@@ -41,6 +41,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -48,9 +49,13 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.audio.SoundEffectsPlayer
 import com.example.model.CoinInfo
+import com.example.model.LossSoundOption
 import com.example.model.MultiplierSettings
+import com.example.model.StreakSoundOption
 import com.example.model.SupportedCoins
+import com.example.model.WinSoundOption
 import com.example.model.calculateGreyToBust
 import com.example.model.formatMultCompact
 import com.example.model.formatRiskPercent
@@ -90,9 +95,11 @@ fun SettingsBottomSheet(
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val context = LocalContext.current
 
     var stepFactorText by remember { mutableStateOf(formatCleanDecimal(settings.betStepFactor)) }
     var suggStreakText by remember { mutableStateOf(settings.suggestionStreakTarget.toString()) }
+    var stopStreakText by remember { mutableStateOf(settings.stopAutoBetStreakTarget.toString()) }
 
     // Every change saves immediately (zero Save button, Allow Zero always enabled by default)
     fun patch(transform: (MultiplierSettings) -> MultiplierSettings) {
@@ -412,14 +419,10 @@ fun SettingsBottomSheet(
                 }
             }
 
-            // 2. Grey Streak Alert
+            // 2. Grey Streak Alert (in-app vibration & sound, no notification)
             SectionCard(title = "Grey Streak Alert") {
-                ToggleRow("Show Grey Streak Bar", settings.suggestionEnabled) { checked ->
-                    patch { it.copy(suggestionEnabled = checked) }
-                }
-                Spacer(modifier = Modifier.height(6.dp))
                 SheetInputField(
-                    label = "Notify After Grey Losses",
+                    label = "Alert From Grey Loss Streak",
                     value = suggStreakText,
                     onValueChange = { raw ->
                         val clean = raw.filter { it.isDigit() }.take(2)
@@ -435,15 +438,157 @@ fun SettingsBottomSheet(
                         .fillMaxWidth()
                         .testTag("settings_streak_input")
                 )
+                Spacer(modifier = Modifier.height(6.dp))
+                val t = settings.suggestionStreakTarget
+                ToggleRow(
+                    label = "Vibrate on Every Loss (≥ $t)",
+                    checked = settings.streakVibrationEnabled
+                ) { checked ->
+                    patch { it.copy(streakVibrationEnabled = checked) }
+                    if (checked) SoundEffectsPlayer.triggerStreakVibration(context)
+                }
+                Text(
+                    text = "Vibrates & plays streak sound on losses $t, ${t + 1}, ${t + 2}…",
+                    color = StakeTextMuted,
+                    fontFamily = InterFontFamily,
+                    fontSize = 10.5.sp
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                ToggleRow(
+                    label = "Stop AutoBet on Grey Streak",
+                    checked = settings.stopAutoBetOnStreakEnabled,
+                    onCheckedChange = { checked ->
+                        patch { it.copy(stopAutoBetOnStreakEnabled = checked) }
+                    }
+                )
+                if (settings.stopAutoBetOnStreakEnabled) {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    SheetInputField(
+                        label = "Stop AutoBet After Grey Losses",
+                        value = stopStreakText,
+                        onValueChange = { raw ->
+                            val clean = raw.filter { it.isDigit() }.take(2)
+                            stopStreakText = clean
+                            val parsed = clean.toIntOrNull()
+                            if (parsed != null && parsed in 1..99) {
+                                patch { it.copy(stopAutoBetStreakTarget = parsed) }
+                            }
+                        },
+                        keyboardType = KeyboardType.Number,
+                        placeholder = "5",
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("settings_stop_streak_input")
+                    )
+                    Spacer(modifier = Modifier.height(3.dp))
+                    Text(
+                        text = "Stops AutoBet silently after ${settings.stopAutoBetStreakTarget} consecutive grey losses.",
+                        color = StakeTextMuted,
+                        fontFamily = InterFontFamily,
+                        fontSize = 10.5.sp
+                    )
+                }
             }
 
-            // 3. Notifications (separate toggles for status bar icon beside clock & notification panel)
-            SectionCard(title = "Notifications") {
+            // 3. Sounds (choose distinct Green win, Grey loss, and Streak alert tones)
+            SectionCard(title = "Sounds") {
+                SoundChoiceRow(
+                    label = "Green (Win) Sound",
+                    options = WinSoundOption.entries.map { it to it.label },
+                    selected = settings.winSound,
+                    activeColor = StakeGreenWin,
+                    testTagPrefix = "sound_win",
+                    onSelect = { opt ->
+                        patch { it.copy(winSound = opt) }
+                        SoundEffectsPlayer.playWin(opt, maxOf(settings.soundVolume, 0.75f))
+                    }
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                SoundChoiceRow(
+                    label = "Grey (Loss) Sound",
+                    options = LossSoundOption.entries.map { it to it.label },
+                    selected = settings.lossSound,
+                    activeColor = StakeTextSecondary,
+                    testTagPrefix = "sound_loss",
+                    onSelect = { opt ->
+                        patch { it.copy(lossSound = opt) }
+                        SoundEffectsPlayer.playLoss(opt, maxOf(settings.soundVolume, 0.75f))
+                    }
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                SoundChoiceRow(
+                    label = "Streak Alert Sound",
+                    options = StreakSoundOption.entries.map { it to it.label },
+                    selected = settings.streakSound,
+                    activeColor = StakeRedLoss,
+                    testTagPrefix = "sound_streak",
+                    onSelect = { opt ->
+                        patch { it.copy(streakSound = opt) }
+                        SoundEffectsPlayer.playStreakAlert(opt, maxOf(settings.soundVolume, 0.85f))
+                    }
+                )
+            }
+
+            // 4. Notifications (separate toggles for status bar S logo icon & live AutoBet panel)
+            SectionCard(title = "Live AutoBet Notification") {
                 ToggleRow("Show Status Bar Icon", settings.notifStatusIconEnabled) { checked ->
                     patch { it.copy(notifStatusIconEnabled = checked) }
                 }
                 ToggleRow("Show Notification Panel", settings.notifPanelEnabled) { checked ->
                     patch { it.copy(notifPanelEnabled = checked) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun <T> SoundChoiceRow(
+    label: String,
+    options: List<Pair<T, String>>,
+    selected: T,
+    activeColor: Color,
+    testTagPrefix: String,
+    onSelect: (T) -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        Text(
+            text = label,
+            color = StakeTextSecondary,
+            fontFamily = InterFontFamily,
+            fontWeight = FontWeight.Medium,
+            fontSize = 11.5.sp
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            options.forEach { (value, text) ->
+                val isSelected = value == selected
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 36.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(if (isSelected) activeColor.copy(alpha = 0.22f) else StakeSurfaceControl)
+                        .border(
+                            width = 1.dp,
+                            color = if (isSelected) activeColor else StakeBorder,
+                            shape = RoundedCornerShape(8.dp)
+                        )
+                        .clickable { onSelect(value) }
+                        .padding(horizontal = 6.dp, vertical = 7.dp)
+                        .testTag("${testTagPrefix}_${text.lowercase()}"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = text,
+                        color = if (isSelected) StakeTextPrimary else StakeTextSecondary,
+                        fontFamily = InterFontFamily,
+                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                        fontSize = 11.5.sp,
+                        maxLines = 1
+                    )
                 }
             }
         }

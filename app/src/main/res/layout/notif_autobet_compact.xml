@@ -10,15 +10,14 @@
     android:paddingEnd="8dp"
     android:paddingBottom="6dp">
 
-    <TextView
-        android:id="@+id/notif_live_dot"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_marginEnd="6dp"
-        android:text="●"
-        android:textColor="#00E701"
-        android:textSize="12sp"
-        android:textStyle="bold" />
+    <ImageView
+        android:id="@+id/notif_compact_logo"
+        android:layout_width="28dp"
+        android:layout_height="28dp"
+        android:layout_marginEnd="8dp"
+        android:contentDescription="Stake logo"
+        android:scaleType="fitCenter"
+        android:src="@drawable/dicebot_logo" />
 
     <LinearLayout
         android:layout_width="0dp"
@@ -33,12 +32,22 @@
             android:orientation="horizontal">
 
             <TextView
+                android:id="@+id/notif_live_dot"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="4dp"
+                android:text="●"
+                android:textColor="#00E701"
+                android:textSize="9sp"
+                android:textStyle="bold" />
+
+            <TextView
                 android:id="@+id/notif_compact_title"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:ellipsize="end"
                 android:maxLines="1"
-                android:text="DiceBotStake"
+                android:text="Stake"
                 android:textColor="#FFFFFF"
                 android:textSize="12.5sp"
                 android:textStyle="bold" />

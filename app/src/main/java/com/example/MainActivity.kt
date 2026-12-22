@@ -71,24 +71,19 @@ import com.example.model.SupportedCoins
 import com.example.service.BackgroundBotService
 import com.example.service.BackgroundStatsPayload
 import com.example.ui.components.DiceArenaCard
-import com.example.ui.components.FloatingSuggestionOverlay
 import com.example.ui.components.LiveStatsCard
 import com.example.ui.components.SettingsPopoverMenu
 import com.example.ui.components.StakeBottomBar
 import com.example.ui.components.StakeControlsSection
 import com.example.ui.components.StakeTopHeader
 import com.example.ui.sheets.ApiLoginBottomSheet
-import com.example.ui.sheets.NotificationsBottomSheet
 import com.example.ui.sheets.SettingsBottomSheet
 import com.example.ui.sheets.StatsPopoutSheet
 import com.example.ui.sheets.StrategyBottomSheet
 import com.example.ui.sheets.WalletCoinsBottomSheet
-import com.example.ui.theme.InterFontFamily
 import com.example.ui.theme.StakeBgApp
 import com.example.ui.theme.StakeBgDeep
-import com.example.ui.theme.StakeCardElevated
 import com.example.ui.theme.StakeDiceTheme
-import com.example.ui.theme.StakeTextPrimary
 import com.example.viewmodel.DiceViewModel
 
 class MainActivity : ComponentActivity() {
@@ -117,11 +112,14 @@ fun DiceBotApp(
     var askedBatteryExemption by remember { mutableStateOf(false) }
     val lifecycleOwner = LocalLifecycleOwner.current
 
-    // Auto-refresh balance whenever returning to the app
+    // Auto-refresh balance whenever returning to the app (skip cold-start duplicate)
     DisposableEffect(lifecycleOwner) {
+        var hasPaused = false
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                viewModel.refreshBalanceNow()
+            when (event) {
+                Lifecycle.Event.ON_PAUSE -> hasPaused = true
+                Lifecycle.Event.ON_RESUME -> if (hasPaused) viewModel.refreshBalanceNow()
+                else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -131,7 +129,7 @@ fun DiceBotApp(
     // Stop AutoBet immediately when user taps "Stop Autobet" on notification or lock screen
     LaunchedEffect(Unit) {
         BackgroundBotService.stopRequests.collect {
-            viewModel.stopAutoBet("AutoBet stopped from notification")
+            viewModel.stopAutoBet()
         }
     }
 
@@ -159,7 +157,7 @@ fun DiceBotApp(
         state.settings.notifStatusIconEnabled
     ) {
         BackgroundStatsPayload(
-            title = "DiceBotStake • AutoBet Active",
+            title = "Stake • Live AutoBet",
             profitText = profitText,
             isPositive = state.sessionProfit >= 0.0,
             wageredText = wageredText,
@@ -241,9 +239,8 @@ fun DiceBotApp(
                 onSelectCoin = viewModel::selectCoin,
                 onToggleBalanceHidden = viewModel::toggleBalanceHidden,
                 onWalletClick = { viewModel.openWalletSheet() },
-                onNotificationsClick = { viewModel.openNotificationsSheet() },
                 onProfileClick = { viewModel.openApiLoginSheet() },
-                onStreakClick = { viewModel.toggleSuggestionOverlay() }
+                onStreakClick = { viewModel.openSettingsSheet() }
             )
 
             // Main single-screen content area + floating overlays
@@ -348,65 +345,6 @@ fun DiceBotApp(
                     Spacer(modifier = Modifier.height(2.dp))
                 }
 
-                // Draggable floating Suggest card (Cur / editable alert, Max grey streak, Bal Bust)
-                if (state.settings.suggestionEnabled) {
-                    FloatingSuggestionOverlay(
-                        consecutiveLosses = state.consecutiveLosses,
-                        maxConsecutiveLosses = state.maxConsecutiveLosses,
-                        streakTarget = state.settings.suggestionStreakTarget,
-                        activeCoin = state.activeCoin,
-                        activeBalance = state.activeBalance,
-                        betAmount = state.betAmount,
-                        gameMultiplier = state.multiplier,
-                        winChance = state.winChance,
-                        betStepFactor = state.settings.betStepFactor,
-                        betStepEnabled = state.settings.betStepEnabled,
-                        balanceHidden = state.balanceHidden,
-                        onStreakTargetChange = viewModel::updateSuggestionStreakTarget,
-                        onHideOverlay = viewModel::disableSuggestionOverlay,
-                        modifier = Modifier
-                            .align(Alignment.TopCenter)
-                            .padding(top = 6.dp)
-                    )
-                }
-
-                // Floating Status Banner Overlay (does NOT push single-screen layout!)
-                androidx.compose.animation.AnimatedVisibility(
-                    visible = state.statusBanner != null,
-                    enter = fadeIn(),
-                    exit = fadeOut(),
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .padding(horizontal = 12.dp, vertical = 6.dp)
-                ) {
-                    state.statusBanner?.let { msg ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(StakeCardElevated.copy(alpha = 0.96f))
-                                .clickable { viewModel.dismissBanner() }
-                                .padding(horizontal = 12.dp, vertical = 9.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = msg,
-                                color = StakeTextPrimary,
-                                fontFamily = InterFontFamily,
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 12.sp,
-                                modifier = Modifier.weight(1f)
-                            )
-                            Text(
-                                text = "✕",
-                                color = Color.White.copy(alpha = 0.7f),
-                                fontSize = 13.sp,
-                                modifier = Modifier.padding(start = 8.dp)
-                            )
-                        }
-                    }
-                }
                 // Outside-tap scrim for Settings Popover Menu
                 if (state.showSettingsMenu) {
                     Box(
@@ -458,12 +396,10 @@ fun DiceBotApp(
             ) {
                 StakeBottomBar(
                     statsVisible = state.statsVisible,
-                    suggestionEnabled = state.settings.suggestionEnabled,
                     balanceHidden = state.balanceHidden,
                     settingsMenuOpen = state.showSettingsMenu,
                     onSettingsClick = viewModel::toggleSettingsMenu,
                     onToggleStatsClick = viewModel::toggleStatsVisible,
-                    onToggleSuggestClick = viewModel::toggleSuggestionOverlay,
                     onToggleBalanceHidden = viewModel::toggleBalanceHidden,
                     onBotSettingsClick = viewModel::openSettingsSheet
                 )
@@ -527,13 +463,6 @@ fun DiceBotApp(
             sessionLosses = state.sessionLosses,
             onResetStats = viewModel::resetStats,
             onDismiss = { viewModel.toggleStatsPopout(false) }
-        )
-    }
-
-    if (state.showNotificationsSheet) {
-        NotificationsBottomSheet(
-            notifications = state.notifications,
-            onDismiss = viewModel::closeNotificationsSheet
         )
     }
 }
