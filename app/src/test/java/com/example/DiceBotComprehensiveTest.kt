@@ -1,0 +1,406 @@
+package com.example
+
+import android.app.Application
+import android.app.Notification
+import android.content.Intent
+import androidx.core.content.ContextCompat
+import androidx.test.core.app.ApplicationProvider
+import com.example.data.SettingsRepository
+import com.example.model.AutoBetConfig
+import com.example.model.BetMode
+import com.example.model.BotStrategy
+import com.example.model.MultiplierSettings
+import com.example.model.RollCondition
+import com.example.model.SupportedCoins
+import com.example.model.calculateGreyToBust
+import com.example.model.formatMultCompact
+import com.example.model.formatRiskPercent
+import com.example.service.BackgroundBotService
+import com.example.service.BackgroundStatsPayload
+import com.example.service.ProfitGraphBitmapRenderer
+import com.example.viewmodel.DiceViewModel
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36])
+class DiceBotComprehensiveTest {
+
+    private lateinit var app: Application
+    private lateinit var repo: SettingsRepository
+
+    @Before
+    fun setup() {
+        app = ApplicationProvider.getApplicationContext()
+        app.getSharedPreferences("stake_dicebot_prefs", Application.MODE_PRIVATE)
+            .edit()
+            .clear()
+            .commit()
+        repo = SettingsRepository(app)
+    }
+
+    @Test
+    fun `app name and notification icon drawables exist`() {
+        assertEquals("DiceBotStake", app.getString(R.string.app_name))
+        assertNotNull(ContextCompat.getDrawable(app, R.drawable.dicebot_logo))
+        assertNotNull(ContextCompat.getDrawable(app, R.drawable.ic_stat_dicebot))
+        assertNotNull(ContextCompat.getDrawable(app, R.drawable.ic_stat_transparent))
+    }
+
+    @Test
+    fun `calculateGreyToBust multiple mode matches exact martingale steps`() {
+        val exact = calculateGreyToBust(
+            balance = 15.0,
+            currentBet = 1.0,
+            stepFactor = 2.0,
+            coin = SupportedCoins.INR,
+            winChancePercent = 49.5,
+            useMultiple = true
+        )
+        assertEquals(4, exact.greyCount) // 1 + 2 + 4 + 8 = 15
+        assertFalse(exact.isFallbackBase)
+        assertFalse(exact.capped)
+        assertTrue(exact.bustRiskPercent > 0.0 && exact.bustRiskPercent < 100.0)
+
+        val partial = calculateGreyToBust(
+            balance = 10.0,
+            currentBet = 1.0,
+            stepFactor = 2.0,
+            coin = SupportedCoins.INR,
+            winChancePercent = 49.5,
+            useMultiple = true
+        )
+        assertEquals(3, partial.greyCount) // 1 + 2 + 4 = 7, next 8 > 3
+    }
+
+    @Test
+    fun `calculateGreyToBust fixed mode calculates on amount only`() {
+        val fixed = calculateGreyToBust(
+            balance = 10.0,
+            currentBet = 1.0,
+            stepFactor = 2.0,
+            coin = SupportedCoins.INR,
+            winChancePercent = 49.5,
+            useMultiple = false
+        )
+        assertEquals(10, fixed.greyCount)
+        assertFalse(fixed.capped)
+
+        val cappedFixed = calculateGreyToBust(
+            balance = 100.0,
+            currentBet = 0.01,
+            stepFactor = 2.0,
+            coin = SupportedCoins.INR,
+            winChancePercent = 49.5,
+            useMultiple = false
+        )
+        assertEquals(500, cappedFixed.greyCount)
+        assertTrue(cappedFixed.capped)
+    }
+
+    @Test
+    fun `calculateGreyToBust handles zero balance, fallback base bet, and crypto rounding`() {
+        val zeroBal = calculateGreyToBust(
+            balance = 0.0,
+            currentBet = 0.01,
+            stepFactor = 2.0,
+            coin = SupportedCoins.INR
+        )
+        assertEquals(0, zeroBal.greyCount)
+        assertEquals(100.0, zeroBal.bustRiskPercent, 0.001)
+
+        val fallbackBase = calculateGreyToBust(
+            balance = 1.0,
+            currentBet = 0.0,
+            stepFactor = 2.0,
+            coin = SupportedCoins.INR,
+            useMultiple = false
+        )
+        assertTrue(fallbackBase.isFallbackBase)
+        assertEquals(0.01, fallbackBase.usedBaseBet, 0.0001)
+        assertEquals(100, fallbackBase.greyCount)
+
+        val cryptoTiny = calculateGreyToBust(
+            balance = 0.00000010,
+            currentBet = 0.00000001,
+            stepFactor = 1.2,
+            coin = SupportedCoins.BTC,
+            useMultiple = true
+        )
+        // Steps must advance by +1 satoshi even with 1.2x: 1 + 2 + 3 + 4 = 10 satoshis
+        assertEquals(4, cryptoTiny.greyCount)
+    }
+
+    @Test
+    fun `format helpers produce clean strings`() {
+        assertEquals("2×", formatMultCompact(2.0000))
+        assertEquals("1.5×", formatMultCompact(1.5000))
+        assertEquals("3.25×", formatMultCompact(3.254))
+        assertEquals("12.3%", formatRiskPercent(12.34))
+        assertEquals("1.25%", formatRiskPercent(1.25))
+        assertEquals("<0.01%", formatRiskPercent(0.001))
+        assertEquals("0%", formatRiskPercent(0.0))
+    }
+
+    @Test
+    fun `SettingsRepository remembers every setting, login, balance, auto config, and dice state`() {
+        val customSettings = MultiplierSettings(
+            houseEdgePercent = 1.5,
+            customMultiplierOverride = true,
+            lockedMultiplier = 3.5,
+            betStepEnabled = false,
+            betStepFactor = 1.7,
+            instantBet = true,
+            animationsEnabled = false,
+            showLiveStats = false,
+            suggestionEnabled = true,
+            suggestionStreakTarget = 12,
+            soundVolume = 0.45f,
+            notifStatusIconEnabled = false,
+            notifPanelEnabled = false
+        )
+        repo.saveMultiplierSettings(customSettings)
+
+        val customAuto = AutoBetConfig(
+            numberOfBets = 250,
+            advancedEnabled = true,
+            strategy = BotStrategy.MARTINGALE,
+            onWinIncrease = true,
+            onWinPercent = 15.0,
+            onLossIncrease = true,
+            onLossPercent = 100.0,
+            stopOnProfit = 50.5,
+            stopOnLoss = 25.25,
+            switchConditionEveryNLosses = 3,
+            resetOnProfitStep = false,
+            maxConsecutiveLosses = 8
+        )
+        repo.saveAutoBetConfig(customAuto)
+
+        repo.saveActiveCoin("BTC")
+        repo.saveMirrorDomain("stake.bet")
+        repo.saveApiToken("test-token-123")
+        repo.saveApiUsername("alice_trader")
+        repo.saveBalanceHidden(true)
+        repo.saveStatsUiState(expanded = false, pinned = true)
+        repo.saveLastBetState(
+            betAmount = 0.00001234,
+            multiplier = 3.25,
+            target = 69.54,
+            winChance = 30.46,
+            condition = RollCondition.UNDER,
+            betMode = BetMode.AUTO
+        )
+        val balMap = mapOf("INR" to 1234.56, "BTC" to 0.0055)
+        repo.saveCachedBalances(balMap)
+
+        val loadedSettings = repo.loadMultiplierSettings()
+        assertEquals(false, loadedSettings.betStepEnabled)
+        assertEquals(1.7, loadedSettings.betStepFactor, 0.001)
+        assertTrue(loadedSettings.instantBet)
+        assertFalse(loadedSettings.animationsEnabled)
+        assertFalse(loadedSettings.showLiveStats)
+        assertTrue(loadedSettings.suggestionEnabled)
+        assertEquals(12, loadedSettings.suggestionStreakTarget)
+        assertEquals(0.45f, loadedSettings.soundVolume, 0.001f)
+        assertFalse(loadedSettings.notifStatusIconEnabled)
+        assertFalse(loadedSettings.notifPanelEnabled)
+
+        val loadedAuto = repo.loadAutoBetConfig()
+        assertEquals(250, loadedAuto.numberOfBets)
+        assertTrue(loadedAuto.advancedEnabled)
+        assertEquals(BotStrategy.MARTINGALE, loadedAuto.strategy)
+        assertEquals(15.0, loadedAuto.onWinPercent, 0.001)
+        assertEquals(100.0, loadedAuto.onLossPercent, 0.001)
+        assertEquals(50.5, loadedAuto.stopOnProfit, 0.001)
+        assertEquals(25.25, loadedAuto.stopOnLoss, 0.001)
+        assertEquals(3, loadedAuto.switchConditionEveryNLosses)
+        assertEquals(8, loadedAuto.maxConsecutiveLosses)
+
+        assertEquals("BTC", repo.loadActiveCoin())
+        assertEquals("stake.bet", repo.loadMirrorDomain())
+        assertEquals("test-token-123", repo.loadApiToken())
+        assertEquals("alice_trader", repo.loadApiUsername())
+        assertTrue(repo.loadBalanceHidden())
+        assertFalse(repo.loadStatsExpanded())
+        assertTrue(repo.loadStatsPinned())
+        assertEquals(0.00001234, repo.loadLastBetAmount(), 0.000000001)
+        assertEquals(3.25, repo.loadLastMultiplier(2.0), 0.001)
+        assertEquals(RollCondition.UNDER, repo.loadLastCondition())
+        assertEquals(BetMode.AUTO, repo.loadLastBetMode())
+        assertEquals(1234.56, repo.loadCachedBalances()["INR"] ?: 0.0, 0.001)
+        assertEquals(0.0055, repo.loadCachedBalances()["BTC"] ?: 0.0, 0.000001)
+    }
+
+    @Test
+    fun `ProfitGraphBitmapRenderer draws idle, positive, negative, and mixed curves`() {
+        val idleBmp = ProfitGraphBitmapRenderer.render(
+            values = listOf(0.0),
+            profitText = "+0.00 INR",
+            isPositive = true,
+            wins = 0,
+            losses = 0,
+            curStreak = 0,
+            maxStreak = 0
+        )
+        assertEquals(720, idleBmp.width)
+        assertEquals(260, idleBmp.height)
+
+        val mixedBmp = ProfitGraphBitmapRenderer.render(
+            values = listOf(0.0, -1.5, 2.0, -0.5, 4.25),
+            profitText = "+4.25 INR",
+            isPositive = true,
+            wins = 3,
+            losses = 2,
+            curStreak = 1,
+            maxStreak = 2
+        )
+        assertEquals(720, mixedBmp.width)
+        assertEquals(260, mixedBmp.height)
+    }
+
+    @Test
+    fun `BackgroundBotService notification shows public lock screen graph, Stop Autobet button, and icon toggle`() {
+        val payloadWithIcon = BackgroundStatsPayload(
+            profitText = "+12.50",
+            isPositive = true,
+            wageredText = "120.00",
+            balanceText = "512.50",
+            coinCode = "INR",
+            wins = 14,
+            losses = 9,
+            curStreak = 2,
+            maxStreak = 5,
+            profitHistory = listOf(0.0, -2.0, 4.0, 12.5),
+            showStatusIcon = true
+        )
+        val notifOn = BackgroundBotService.buildStatsNotification(app, payloadWithIcon)
+        assertEquals(Notification.VISIBILITY_PUBLIC, notifOn.visibility)
+        assertEquals(BackgroundBotService.CHANNEL_ID, notifOn.channelId)
+        assertEquals(R.drawable.ic_stat_dicebot, notifOn.smallIcon.resId)
+        assertEquals("DiceBotStake • +12.50 INR", notifOn.extras.getString(Notification.EXTRA_TITLE))
+        assertTrue(notifOn.extras.getString(Notification.EXTRA_TEXT).orEmpty().contains("14W / 9L"))
+        assertNotNull(notifOn.extras.get(Notification.EXTRA_PICTURE))
+        assertEquals(1, notifOn.actions?.size)
+        assertEquals("Stop Autobet", notifOn.actions?.first()?.title?.toString())
+
+        val payloadNoIcon = payloadWithIcon.copy(showStatusIcon = false)
+        val notifOff = BackgroundBotService.buildStatsNotification(app, payloadNoIcon)
+        assertEquals(BackgroundBotService.CHANNEL_QUIET_ID, notifOff.channelId)
+        assertEquals(R.drawable.ic_stat_transparent, notifOff.smallIcon.resId)
+        assertEquals(Notification.VISIBILITY_PUBLIC, notifOff.visibility)
+        assertEquals("Stop Autobet", notifOff.actions?.first()?.title?.toString())
+
+        val roundTrip = BackgroundBotService.payloadFromIntent(
+            Intent().apply {
+                putExtra(BackgroundBotService.EXTRA_PROFIT_TEXT, "+7.77")
+                putExtra(BackgroundBotService.EXTRA_WINS, 5)
+                putExtra(BackgroundBotService.EXTRA_LOSSES, 3)
+                putExtra(BackgroundBotService.EXTRA_CUR_STREAK, 1)
+                putExtra(BackgroundBotService.EXTRA_MAX_STREAK, 4)
+                putExtra(BackgroundBotService.EXTRA_SHOW_STATUS_ICON, false)
+                putExtra(BackgroundBotService.EXTRA_PROFIT_HISTORY, doubleArrayOf(0.0, 3.0, 7.77))
+            }
+        )
+        assertEquals("+7.77", roundTrip.profitText)
+        assertEquals(5, roundTrip.wins)
+        assertEquals(4, roundTrip.maxStreak)
+        assertFalse(roundTrip.showStatusIcon)
+        assertEquals(3, roundTrip.profitHistory.size)
+    }
+
+    @Test
+    fun `DiceViewModel handles stepping, disable toggle, settings, resetStats, and persistence`() {
+        val vm = DiceViewModel(app)
+
+        // Starts at 0.00 and jumps to 0.01 on doubleBet
+        assertEquals(0.0, vm.uiState.value.betAmount, 0.0001)
+        vm.doubleBet()
+        assertEquals(0.01, vm.uiState.value.betAmount, 0.0001)
+
+        // Small step factor (1.25x) must NOT stall at 0.01
+        vm.updateBetStepFactor(1.25)
+        vm.doubleBet()
+        assertEquals(0.02, vm.uiState.value.betAmount, 0.0001)
+
+        // Disable 2x button blocks doubleBet
+        vm.updateBetStepEnabled(false)
+        vm.doubleBet()
+        assertEquals(0.02, vm.uiState.value.betAmount, 0.0001)
+
+        // Re-enable and double
+        vm.updateBetStepEnabled(true)
+        vm.updateBetStepFactor(2.0)
+        vm.doubleBet()
+        assertEquals(0.04, vm.uiState.value.betAmount, 0.0001)
+
+        // Halve
+        vm.halveBet()
+        assertEquals(0.02, vm.uiState.value.betAmount, 0.0001)
+
+        // Quick multiplier updates live multiplier & win chance
+        vm.applyQuickMultiplier(4.0)
+        assertEquals(4.0, vm.uiState.value.multiplier, 0.001)
+
+        // Roll condition toggle flips OVER <-> UNDER
+        val beforeCond = vm.uiState.value.rollCondition
+        vm.toggleRollCondition()
+        assertTrue(beforeCond != vm.uiState.value.rollCondition)
+
+        // Suggestion overlay & streak target clamp 1..99
+        vm.toggleSuggestionOverlay()
+        assertTrue(vm.uiState.value.settings.suggestionEnabled)
+        vm.updateSuggestionStreakTarget(150)
+        assertEquals(99, vm.uiState.value.settings.suggestionStreakTarget)
+        vm.updateSuggestionStreakTarget(0)
+        assertEquals(1, vm.uiState.value.settings.suggestionStreakTarget)
+        vm.disableSuggestionOverlay()
+        assertFalse(vm.uiState.value.settings.suggestionEnabled)
+
+        // Strategy persistence
+        vm.applyBotStrategy(BotStrategy.MARTINGALE)
+        assertEquals(BotStrategy.MARTINGALE, repo.loadAutoBetConfig().strategy)
+        assertTrue(repo.loadAutoBetConfig().advancedEnabled)
+
+        // UI toggles persist
+        vm.toggleStatsExpanded()
+        vm.toggleStatsPinned()
+        vm.toggleBalanceHidden()
+        vm.toggleInstantBet()
+        vm.toggleAnimations()
+        vm.updateSoundVolume(0.7f)
+        assertEquals(0.7f, repo.loadMultiplierSettings().soundVolume, 0.001f)
+        vm.toggleMute()
+        assertEquals(0.0f, repo.loadMultiplierSettings().soundVolume, 0.001f)
+
+        // Switching coin formats 8-decimal crypto cleanly
+        vm.selectCoin(SupportedCoins.BTC)
+        assertEquals("0.00000000", vm.uiState.value.betAmountText)
+        vm.doubleBet()
+        assertEquals("0.00000001", vm.uiState.value.betAmountText)
+
+        // resetStats clears streaks including maxConsecutiveLosses
+        vm.resetStats()
+        assertEquals(0, vm.uiState.value.consecutiveLosses)
+        assertEquals(0, vm.uiState.value.maxConsecutiveLosses)
+        assertEquals(0, vm.uiState.value.sessionWins)
+        assertEquals(0, vm.uiState.value.sessionLosses)
+        assertEquals(0.0, vm.uiState.value.sessionProfit, 0.0001)
+
+        // Creating a fresh ViewModel restores saved state!
+        val restored = DiceViewModel(app)
+        assertEquals("BTC", restored.uiState.value.activeCoin.code)
+        assertEquals(0.00000001, restored.uiState.value.betAmount, 0.0000000001)
+        assertEquals(BotStrategy.MARTINGALE, restored.uiState.value.autoConfig.strategy)
+        assertTrue(restored.uiState.value.balanceHidden)
+        assertTrue(restored.uiState.value.settings.instantBet)
+        assertFalse(restored.uiState.value.settings.animationsEnabled)
+    }
+}

@@ -1,0 +1,611 @@
+package com.example.ui.sheets
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.model.CoinInfo
+import com.example.model.MultiplierSettings
+import com.example.model.SupportedCoins
+import com.example.model.calculateGreyToBust
+import com.example.model.formatMultCompact
+import com.example.model.formatRiskPercent
+import com.example.ui.components.formatStepButtonLabel
+import com.example.ui.theme.InterFontFamily
+import com.example.ui.theme.StakeAmberWarn
+import com.example.ui.theme.StakeBgDeep
+import com.example.ui.theme.StakeBluePrimary
+import com.example.ui.theme.StakeBorder
+import com.example.ui.theme.StakeCardElevated
+import com.example.ui.theme.StakeGreenWin
+import com.example.ui.theme.StakeRedLoss
+import com.example.ui.theme.StakeSurfaceControl
+import com.example.ui.theme.StakeTextMuted
+import com.example.ui.theme.StakeTextPrimary
+import com.example.ui.theme.StakeTextSecondary
+import java.math.BigDecimal
+import kotlin.math.abs
+
+private val DEFAULT_STEP_PRESETS = listOf(
+    1.1, 1.2, 1.3, 1.4, 1.5, 1.6, 1.7, 1.8, 1.9, 2.0
+)
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SettingsBottomSheet(
+    settings: MultiplierSettings,
+    activeCoin: CoinInfo,
+    activeBalance: Double = 0.0,
+    betAmount: Double = 0.0,
+    gameMultiplier: Double = 2.0,
+    winChance: Double = 49.5,
+    balanceHidden: Boolean = false,
+    onUpdateBetStepFactor: (Double) -> Unit = {},
+    onUpdateBetStepEnabled: (Boolean) -> Unit = {},
+    onApplySettings: (MultiplierSettings) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+    var stepFactorText by remember { mutableStateOf(formatCleanDecimal(settings.betStepFactor)) }
+    var suggStreakText by remember { mutableStateOf(settings.suggestionStreakTarget.toString()) }
+
+    // Every change saves immediately (zero Save button, Allow Zero always enabled by default)
+    fun patch(transform: (MultiplierSettings) -> MultiplierSettings) {
+        onApplySettings(transform(settings).copy(allowZeroBalance = true))
+    }
+
+    val activeStepFactor = (stepFactorText.toDoubleOrNull() ?: settings.betStepFactor).coerceIn(1.01, 1000.0)
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = StakeCardElevated,
+        contentColor = StakeTextPrimary
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Bot Settings",
+                    fontFamily = InterFontFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 18.sp,
+                    color = StakeTextPrimary
+                )
+                IconButton(onClick = onDismiss) {
+                    Icon(Icons.Filled.Close, contentDescription = "Close Settings", tint = StakeTextSecondary)
+                }
+            }
+
+            // 1. 2× Button Multiple
+            SectionCard(
+                title = "2× Button Multiple",
+                actionLabel = "Reset",
+                onActionClick = {
+                    stepFactorText = "2"
+                    onUpdateBetStepEnabled(true)
+                    onUpdateBetStepFactor(2.0)
+                }
+            ) {
+                ToggleRow(
+                    label = "Enable 2× Button",
+                    checked = settings.betStepEnabled,
+                    onCheckedChange = onUpdateBetStepEnabled
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .alpha(if (settings.betStepEnabled) 1f else 0.42f)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.Bottom
+                    ) {
+                        SheetInputField(
+                            label = "Custom Multiple",
+                            value = stepFactorText,
+                            onValueChange = { raw ->
+                                if (!settings.betStepEnabled) return@SheetInputField
+                                val clean = filterDecimalInput(raw)
+                                stepFactorText = clean
+                                val parsed = clean.toDoubleOrNull()
+                                if (parsed != null && parsed in 1.01..1000.0) {
+                                    onUpdateBetStepFactor(parsed)
+                                }
+                            },
+                            placeholder = "2",
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("settings_step_factor_input")
+                        )
+
+                        Row(
+                            modifier = Modifier
+                                .height(42.dp)
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(StakeSurfaceControl)
+                                .border(1.dp, StakeBorder, RoundedCornerShape(6.dp)),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .width(38.dp)
+                                    .height(42.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "½",
+                                    color = StakeTextSecondary,
+                                    fontFamily = InterFontFamily,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 13.5.sp
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .width(1.dp)
+                                    .height(20.dp)
+                                    .background(StakeBgDeep)
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .widthIn(min = 46.dp)
+                                    .height(42.dp)
+                                    .padding(horizontal = 8.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = if (settings.betStepEnabled) formatStepButtonLabel(activeStepFactor) else "Off",
+                                    color = if (settings.betStepEnabled) StakeBluePrimary else StakeTextMuted,
+                                    fontFamily = InterFontFamily,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = if (settings.betStepEnabled) 13.5.sp else 11.5.sp,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        DEFAULT_STEP_PRESETS.forEach { preset ->
+                            val selected = settings.betStepEnabled && abs(activeStepFactor - preset) < 0.001
+                            Box(
+                                modifier = Modifier
+                                    .heightIn(min = 38.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(if (selected) StakeBluePrimary else StakeSurfaceControl)
+                                    .border(
+                                        1.dp,
+                                        if (selected) StakeBluePrimary else StakeBorder,
+                                        RoundedCornerShape(8.dp)
+                                    )
+                                    .clickable(enabled = settings.betStepEnabled) {
+                                        stepFactorText = formatCleanDecimal(preset)
+                                        onUpdateBetStepFactor(preset)
+                                    }
+                                    .padding(horizontal = 11.dp, vertical = 7.dp)
+                                    .testTag("step_preset_${formatCleanDecimal(preset)}"),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = formatStepButtonLabel(preset),
+                                    color = if (selected) Color.White else StakeTextPrimary,
+                                    fontFamily = InterFontFamily,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 12.sp,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                // Live Bal Bust readout fetching balance, selected game multiplier, and multiple button (or fixed bet if disabled)
+                val bustEstimate = remember(activeBalance, betAmount, activeStepFactor, settings.betStepEnabled, activeCoin, winChance) {
+                    calculateGreyToBust(
+                        balance = activeBalance,
+                        currentBet = betAmount,
+                        stepFactor = activeStepFactor,
+                        coin = activeCoin,
+                        winChancePercent = winChance,
+                        useMultiple = settings.betStepEnabled
+                    )
+                }
+                val bustAccent = when {
+                    bustEstimate.greyCount <= 3 -> StakeRedLoss
+                    bustEstimate.greyCount <= 7 -> StakeAmberWarn
+                    else -> StakeGreenWin
+                }
+                val bustCountText = if (bustEstimate.capped) "500+" else bustEstimate.greyCount.toString()
+                val balLabel = if (balanceHidden) "••••" else SupportedCoins.formatAmount(activeBalance, activeCoin)
+                val baseLabel = SupportedCoins.formatAmount(bustEstimate.usedBaseBet, activeCoin)
+                val gameMultLabel = remember(gameMultiplier) { formatMultCompact(gameMultiplier) }
+                val btnMultLabel = remember(activeStepFactor) { formatStepButtonLabel(activeStepFactor) }
+                val riskLabel = remember(bustEstimate.bustRiskPercent) { formatRiskPercent(bustEstimate.bustRiskPercent) }
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(StakeCardElevated)
+                        .border(1.dp, StakeBorder, RoundedCornerShape(8.dp))
+                        .padding(horizontal = 10.dp, vertical = 8.dp)
+                        .testTag("settings_bal_bust_card"),
+                    verticalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Text(
+                                text = "Bal Bust",
+                                color = StakeTextSecondary,
+                                fontFamily = InterFontFamily,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 11.5.sp
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .background(StakeSurfaceControl)
+                                    .padding(horizontal = 5.dp, vertical = 1.dp)
+                            ) {
+                                Text(
+                                    text = "Mult $gameMultLabel",
+                                    color = StakeTextPrimary,
+                                    fontFamily = InterFontFamily,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 10.sp,
+                                    style = TextStyle(fontFeatureSettings = "tnum")
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .background(
+                                        if (settings.betStepEnabled) StakeBluePrimary.copy(alpha = 0.18f)
+                                        else StakeSurfaceControl
+                                    )
+                                    .border(
+                                        0.5.dp,
+                                        if (settings.betStepEnabled) StakeBluePrimary.copy(alpha = 0.5f)
+                                        else StakeBorder,
+                                        RoundedCornerShape(4.dp)
+                                    )
+                                    .padding(horizontal = 5.dp, vertical = 1.dp)
+                            ) {
+                                Text(
+                                    text = if (settings.betStepEnabled) "Btn $btnMultLabel" else "Fixed",
+                                    color = if (settings.betStepEnabled) StakeBluePrimary else StakeTextSecondary,
+                                    fontFamily = InterFontFamily,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 10.sp,
+                                    style = TextStyle(fontFeatureSettings = "tnum")
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "Bal: $balLabel",
+                            color = StakeTextMuted,
+                            fontFamily = InterFontFamily,
+                            fontWeight = FontWeight.Medium,
+                            fontSize = 11.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            style = TextStyle(fontFeatureSettings = "tnum"),
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Bet $baseLabel • Risk $riskLabel",
+                            color = StakeTextMuted,
+                            fontFamily = InterFontFamily,
+                            fontWeight = FontWeight.Medium,
+                            fontSize = 11.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            style = TextStyle(fontFeatureSettings = "tnum"),
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = "Busted in next",
+                                color = StakeTextSecondary,
+                                fontFamily = InterFontFamily,
+                                fontWeight = FontWeight.Medium,
+                                fontSize = 11.5.sp
+                            )
+                            Text(
+                                text = "$bustCountText grey",
+                                color = bustAccent,
+                                fontFamily = InterFontFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 12.5.sp,
+                                style = TextStyle(fontFeatureSettings = "tnum"),
+                                modifier = Modifier.testTag("settings_bal_bust_value")
+                            )
+                        }
+                    }
+                }
+            }
+
+            // 2. Grey Streak Alert
+            SectionCard(title = "Grey Streak Alert") {
+                ToggleRow("Show Grey Streak Bar", settings.suggestionEnabled) { checked ->
+                    patch { it.copy(suggestionEnabled = checked) }
+                }
+                Spacer(modifier = Modifier.height(6.dp))
+                SheetInputField(
+                    label = "Notify After Grey Losses",
+                    value = suggStreakText,
+                    onValueChange = { raw ->
+                        val clean = raw.filter { it.isDigit() }.take(2)
+                        suggStreakText = clean
+                        val parsed = clean.toIntOrNull()
+                        if (parsed != null && parsed in 1..99) {
+                            patch { it.copy(suggestionStreakTarget = parsed) }
+                        }
+                    },
+                    keyboardType = KeyboardType.Number,
+                    placeholder = "5",
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("settings_streak_input")
+                )
+            }
+
+            // 3. Notifications (separate toggles for status bar icon beside clock & notification panel)
+            SectionCard(title = "Notifications") {
+                ToggleRow("Show Status Bar Icon", settings.notifStatusIconEnabled) { checked ->
+                    patch { it.copy(notifStatusIconEnabled = checked) }
+                }
+                ToggleRow("Show Notification Panel", settings.notifPanelEnabled) { checked ->
+                    patch { it.copy(notifPanelEnabled = checked) }
+                }
+            }
+        }
+    }
+}
+
+private fun filterDecimalInput(raw: String): String {
+    val sb = StringBuilder()
+    var seenDot = false
+    for (c in raw) {
+        if (c.isDigit()) {
+            sb.append(c)
+        } else if (c == '.' && !seenDot) {
+            seenDot = true
+            sb.append(c)
+        }
+    }
+    return sb.toString()
+}
+
+private fun formatCleanDecimal(value: Double): String {
+    return if (value % 1.0 == 0.0) {
+        value.toInt().toString()
+    } else {
+        runCatching {
+            BigDecimal.valueOf(value).stripTrailingZeros().toPlainString()
+        }.getOrElse { value.toString() }
+    }
+}
+
+@Composable
+fun SectionCard(
+    title: String,
+    actionLabel: String? = null,
+    onActionClick: (() -> Unit)? = null,
+    content: @Composable () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(StakeBgDeep)
+            .border(1.dp, StakeBorder, RoundedCornerShape(10.dp))
+            .padding(12.dp)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(bottom = 8.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = title,
+                color = StakeTextSecondary,
+                fontFamily = InterFontFamily,
+                fontWeight = FontWeight.Bold,
+                fontSize = 12.5.sp
+            )
+            if (actionLabel != null && onActionClick != null) {
+                Box(
+                    modifier = Modifier
+                        .heightIn(min = 30.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(StakeSurfaceControl)
+                        .clickable(onClick = onActionClick)
+                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = actionLabel,
+                        color = StakeTextPrimary,
+                        fontFamily = InterFontFamily,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 11.sp
+                    )
+                }
+            }
+        }
+        content()
+    }
+}
+
+@Composable
+fun SheetInputField(
+    label: String,
+    value: String,
+    onValueChange: (String) -> Unit,
+    modifier: Modifier = Modifier,
+    keyboardType: KeyboardType = KeyboardType.Decimal,
+    placeholder: String = ""
+) {
+    Column(modifier = modifier) {
+        Text(
+            text = label,
+            color = StakeTextMuted,
+            fontFamily = InterFontFamily,
+            fontWeight = FontWeight.Medium,
+            fontSize = 11.sp,
+            modifier = Modifier.padding(bottom = 3.dp)
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(42.dp)
+                .clip(RoundedCornerShape(6.dp))
+                .background(StakeCardElevated)
+                .border(1.dp, StakeBorder, RoundedCornerShape(6.dp))
+                .padding(horizontal = 10.dp),
+            contentAlignment = Alignment.CenterStart
+        ) {
+            if (value.isEmpty() && placeholder.isNotEmpty()) {
+                Text(placeholder, color = StakeTextMuted, fontSize = 13.5.sp)
+            }
+            BasicTextField(
+                value = value,
+                onValueChange = onValueChange,
+                singleLine = true,
+                textStyle = TextStyle(
+                    color = StakeTextPrimary,
+                    fontFamily = InterFontFamily,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 13.5.sp
+                ),
+                cursorBrush = SolidColor(StakeTextPrimary),
+                keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+    }
+}
+
+@Composable
+private fun ToggleRow(
+    label: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onCheckedChange(!checked) }
+            .padding(vertical = 2.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = label,
+            color = StakeTextPrimary,
+            fontFamily = InterFontFamily,
+            fontWeight = FontWeight.Medium,
+            fontSize = 13.sp,
+            modifier = Modifier.weight(1f)
+        )
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = Color.White,
+                checkedTrackColor = StakeBluePrimary,
+                uncheckedTrackColor = StakeSurfaceControl
+            )
+        )
+    }
+}

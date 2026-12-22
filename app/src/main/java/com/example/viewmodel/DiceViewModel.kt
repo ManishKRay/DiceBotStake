@@ -1,0 +1,1185 @@
+package com.example.viewmodel
+
+import android.app.Application
+import android.media.AudioManager
+import android.media.ToneGenerator
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.data.SettingsRepository
+import com.example.data.StakeApiClient
+import com.example.model.AutoBetConfig
+import com.example.model.BetMode
+import com.example.model.BotStrategy
+import com.example.model.CoinInfo
+import com.example.model.DiceUiState
+import com.example.model.MultiplierSettings
+import com.example.model.RollCondition
+import com.example.model.RollResult
+import com.example.model.StakeApiConfig
+import com.example.model.SuggestionMode
+import com.example.model.SupportedCoins
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import java.util.Locale
+import java.util.UUID
+import kotlin.math.abs
+import kotlin.math.pow
+import kotlin.math.roundToLong
+
+class DiceViewModel(application: Application) : AndroidViewModel(application) {
+
+    private val settingsRepo = SettingsRepository(application)
+    private val apiClient = StakeApiClient()
+
+    private val _uiState = MutableStateFlow(createInitialState())
+    val uiState: StateFlow<DiceUiState> = _uiState.asStateFlow()
+
+    private var autoBetJob: Job? = null
+    private var balanceRefreshJob: Job? = null
+    private var baseAutoBetAmount: Double = 0.03
+    private var fibIndex: Int = 0
+    private val fibSeq = listOf(1, 1, 2, 3, 5, 8, 13, 21, 34, 55, 89, 144, 233, 377, 610)
+
+    init {
+        val cfg = _uiState.value.apiConfig
+        if (cfg.apiToken.isNotBlank()) {
+            connectStakeApi(cfg.mirrorDomain, cfg.apiToken, silent = true)
+        }
+        startAutoBalanceRefreshLoop()
+    }
+
+    private fun startAutoBalanceRefreshLoop() {
+        balanceRefreshJob?.cancel()
+        balanceRefreshJob = viewModelScope.launch {
+            while (true) {
+                delay(10_000L)
+                val state = _uiState.value
+                if (state.apiConfig.isConnected && state.apiConfig.apiToken.isNotBlank() && !state.isRolling) {
+                    syncBalancesQuietly()
+                }
+            }
+        }
+    }
+
+    fun refreshBalanceNow() {
+        val cfg = _uiState.value.apiConfig
+        if (cfg.apiToken.isBlank()) return
+        if (cfg.isConnected && cfg.isLiveMode) {
+            syncBalancesQuietly()
+        } else if (!cfg.isConnecting) {
+            connectStakeApi(cfg.mirrorDomain, cfg.apiToken, silent = true)
+        }
+    }
+
+    private fun persistDiceState() {
+        val s = _uiState.value
+        settingsRepo.saveLastBetState(
+            betAmount = s.betAmount,
+            multiplier = s.multiplier,
+            target = s.target,
+            winChance = s.winChance,
+            condition = s.rollCondition,
+            betMode = s.betMode
+        )
+    }
+
+    private fun createInitialState(): DiceUiState {
+        val loadedSettings = settingsRepo.loadMultiplierSettings()
+        val loadedAutoConfig = settingsRepo.loadAutoBetConfig()
+        val coinCode = settingsRepo.loadActiveCoin()
+        val activeCoin = SupportedCoins.byCode(coinCode)
+        val mirror = settingsRepo.loadMirrorDomain()
+        val savedToken = settingsRepo.loadApiToken()
+        val savedUsername = settingsRepo.loadApiUsername()
+        val loadedBalances = settingsRepo.loadCachedBalances()
+        val payoutBase = (100.0 - loadedSettings.houseEdgePercent).coerceIn(50.0, 100.0)
+        val defaultMult = if (loadedSettings.customMultiplierOverride) {
+            loadedSettings.lockedMultiplier
+        } else {
+            2.0000
+        }
+        val initialMult = settingsRepo.loadLastMultiplier(defaultMult)
+        val defaultWinChance = (payoutBase / initialMult).coerceIn(0.01, 98.0)
+        val winChance = settingsRepo.loadLastWinChance(defaultWinChance)
+        val rollCondition = settingsRepo.loadLastCondition()
+        val defaultTarget = if (rollCondition == RollCondition.OVER) {
+            (100.0 - winChance).coerceIn(0.01, 99.99)
+        } else {
+            winChance.coerceIn(0.01, 99.99)
+        }
+        val target = settingsRepo.loadLastTarget(defaultTarget)
+        val defaultBet = settingsRepo.loadLastBetAmount()
+        val betMode = settingsRepo.loadLastBetMode()
+
+        return DiceUiState(
+            activeCoin = activeCoin,
+            balances = loadedBalances,
+            betMode = betMode,
+            rollCondition = rollCondition,
+            multiplier = initialMult,
+            winChance = winChance,
+            target = target,
+            multiplierText = formatMult(initialMult),
+            winChanceText = formatChance(winChance),
+            targetText = formatTarget(target),
+            betAmount = defaultBet,
+            betAmountText = formatBet(defaultBet, activeCoin),
+            statsExpanded = settingsRepo.loadStatsExpanded(),
+            statsPinned = settingsRepo.loadStatsPinned(),
+            statsVisible = loadedSettings.showLiveStats,
+            settings = loadedSettings,
+            autoConfig = loadedAutoConfig,
+            apiConfig = StakeApiConfig(
+                apiToken = savedToken,
+                mirrorDomain = mirror,
+                username = savedUsername,
+                isLiveMode = false
+            ),
+            balanceHidden = settingsRepo.loadBalanceHidden(),
+            notifications = listOf(
+                if (savedToken.isNotBlank()) "Saved API token found • Auto-syncing balance..."
+                else "Tap Profile icon to connect your API token and sync balances."
+            )
+        )
+    }
+
+    // ---- Sheet, dropdown & panel controls ----
+    fun openCoinDropdown() = _uiState.update { it.copy(showCoinDropdown = true) }
+    fun closeCoinDropdown() = _uiState.update { it.copy(showCoinDropdown = false) }
+    fun openWalletSheet() = _uiState.update { it.copy(showWalletSheet = true, showCoinDropdown = false) }
+    fun closeWalletSheet() = _uiState.update { it.copy(showWalletSheet = false) }
+    fun openSettingsMenu() = _uiState.update { it.copy(showSettingsMenu = true, showCoinDropdown = false) }
+    fun closeSettingsMenu() = _uiState.update { it.copy(showSettingsMenu = false) }
+    fun toggleSettingsMenu() = _uiState.update { it.copy(showSettingsMenu = !it.showSettingsMenu, showCoinDropdown = false) }
+    fun openSettingsSheet() = _uiState.update { it.copy(showSettingsSheet = true, showSettingsMenu = false) }
+    fun closeSettingsSheet() = _uiState.update { it.copy(showSettingsSheet = false) }
+    fun openGameInfoDialog() = _uiState.update { it.copy(showGameInfoDialog = true, showSettingsMenu = false) }
+    fun closeGameInfoDialog() = _uiState.update { it.copy(showGameInfoDialog = false) }
+    fun openHotkeysDialog() = _uiState.update { it.copy(showHotkeysDialog = true, showSettingsMenu = false) }
+    fun closeHotkeysDialog() = _uiState.update { it.copy(showHotkeysDialog = false) }
+    fun openMaxBetDialog() = _uiState.update { it.copy(showMaxBetDialog = true, showSettingsMenu = false) }
+    fun closeMaxBetDialog() = _uiState.update { it.copy(showMaxBetDialog = false) }
+    fun openApiLoginSheet() = _uiState.update { it.copy(showApiLoginSheet = true, showSettingsMenu = false) }
+    fun closeApiLoginSheet() = _uiState.update { it.copy(showApiLoginSheet = false) }
+    fun openStrategySheet() = _uiState.update { it.copy(showStrategySheet = true, showSettingsMenu = false) }
+    fun closeStrategySheet() = _uiState.update { it.copy(showStrategySheet = false) }
+    fun openNotificationsSheet() = _uiState.update { it.copy(showNotificationsSheet = true) }
+    fun closeNotificationsSheet() = _uiState.update { it.copy(showNotificationsSheet = false) }
+    fun toggleStatsPopout(show: Boolean) = _uiState.update { it.copy(showStatsPopout = show) }
+    fun toggleStatsExpanded() {
+        _uiState.update {
+            val next = !it.statsExpanded
+            settingsRepo.saveStatsUiState(next, it.statsPinned)
+            it.copy(statsExpanded = next)
+        }
+    }
+
+    fun toggleStatsPinned() {
+        _uiState.update {
+            val next = !it.statsPinned
+            settingsRepo.saveStatsUiState(it.statsExpanded, next)
+            it.copy(statsPinned = next)
+        }
+    }
+
+    fun toggleStatsVisible() {
+        _uiState.update {
+            val next = !it.statsVisible
+            val updatedSettings = it.settings.copy(showLiveStats = next)
+            settingsRepo.saveMultiplierSettings(updatedSettings)
+            it.copy(statsVisible = next, settings = updatedSettings)
+        }
+    }
+
+    fun dismissBanner() = _uiState.update { it.copy(statusBanner = null) }
+
+    fun toggleBalanceHidden() {
+        _uiState.update { state ->
+            val next = !state.balanceHidden
+            settingsRepo.saveBalanceHidden(next)
+            state.copy(balanceHidden = next)
+        }
+    }
+
+    fun setBetMode(mode: BetMode) {
+        if (_uiState.value.isAutoRunning && mode == BetMode.MANUAL) {
+            stopAutoBet()
+        }
+        _uiState.update { it.copy(betMode = mode) }
+        persistDiceState()
+    }
+
+    // ---- Coin & Balance (Zero Balance Allowed) ----
+    fun selectCoin(coin: CoinInfo) {
+        if (_uiState.value.isAutoRunning) stopAutoBet()
+        settingsRepo.saveActiveCoin(coin.code)
+        _uiState.update { state ->
+            val newBet = 0.0
+            state.copy(
+                activeCoin = coin,
+                betAmount = newBet,
+                betAmountText = formatBet(newBet, coin),
+                showWalletSheet = false,
+                showCoinDropdown = false,
+                statusBanner = null
+            )
+        }
+        persistDiceState()
+        syncBalancesQuietly()
+    }
+
+    // ---- Floating Suggestion Overlay Actions ----
+    fun toggleSuggestionOverlay() {
+        _uiState.update { state ->
+            val next = !state.settings.suggestionEnabled
+            val updated = state.settings.copy(suggestionEnabled = next)
+            settingsRepo.saveMultiplierSettings(updated)
+            state.copy(settings = updated)
+        }
+    }
+    fun updateSuggestionStreakTarget(target: Int) {
+        val safeTarget = target.coerceIn(1, 99)
+        _uiState.update { state ->
+            val updated = state.settings.copy(suggestionStreakTarget = safeTarget)
+            settingsRepo.saveMultiplierSettings(updated)
+            state.copy(settings = updated)
+        }
+    }
+
+    fun setSuggestionMode(mode: SuggestionMode) {
+        _uiState.update { state ->
+            val updated = state.settings.copy(suggestionMode = mode)
+            settingsRepo.saveMultiplierSettings(updated)
+            state.copy(settings = updated)
+        }
+    }
+
+    fun disableSuggestionOverlay() {
+        _uiState.update { state ->
+            val updated = state.settings.copy(suggestionEnabled = false)
+            settingsRepo.saveMultiplierSettings(updated)
+            state.copy(
+                settings = updated,
+                statusBanner = "Suggestion overlay hidden. Re-enable in Settings."
+            )
+        }
+    }
+
+    /**
+     * Fixes busted double-on-loss sequence at 0.01 / 2x (or user's selected base bet & multiplier).
+     * DOUBLE_ON_LOSS mode applies the doubled step; SELECTED_FIXED resets cleanly to base bet + selected multiplier.
+     */
+    fun applySuggestionDoubleFix() {
+        val state = _uiState.value
+        val coin = state.activeCoin
+        val unit = SupportedCoins.minUnit(coin)
+        val clamped = if (state.betAmount <= 0.0) {
+            unit
+        } else {
+            val doubled = state.betAmount * state.settings.betStepFactor.coerceAtLeast(1.01)
+            val rounded = roundForCoin(doubled, coin)
+            if (state.settings.maxBetLimit > 0.0) rounded.coerceAtMost(state.settings.maxBetLimit) else rounded
+        }
+
+        _uiState.update {
+            it.copy(
+                betAmount = clamped,
+                betAmountText = formatBet(clamped, coin),
+                bustAlertText = null,
+                statusBanner = "Step applied: ${SupportedCoins.formatAmount(clamped, coin)} @ ${formatMult(it.multiplier)}×"
+            )
+        }
+    }
+
+    fun applySuggestionSelectedFix() {
+        val state = _uiState.value
+        val coin = state.activeCoin
+        val base = if (state.settings.suggestionBaseBet > 0.0) state.settings.suggestionBaseBet else 0.01
+        val targetMult = state.settings.suggestionSelectedMult.coerceIn(1.0102, 99000.0)
+        val rounded = roundForCoin(base, coin)
+
+        applyMultiplier(targetMult, keepText = false)
+        _uiState.update {
+            it.copy(
+                betAmount = rounded,
+                betAmountText = formatBet(rounded, coin),
+                bustAlertText = null,
+                statusBanner = "Fixed to ${SupportedCoins.formatAmount(rounded, coin)} @ ${formatMult(targetMult)}×"
+            )
+        }
+    }
+
+    // ---- Game math & slider ----
+    fun onSliderChanged(newTarget: Float) {
+        val clamped = newTarget.toDouble().coerceIn(2.0, 98.0)
+        val rounded = (clamped * 100.0).roundToLong() / 100.0
+        applyTarget(rounded)
+    }
+
+    fun toggleRollCondition() {
+        _uiState.update { state ->
+            val nextCondition = state.rollCondition.toggle()
+            val nextTarget = (100.0 - state.target).coerceIn(0.01, 99.99)
+            state.copy(
+                rollCondition = nextCondition,
+                target = nextTarget,
+                targetText = formatTarget(nextTarget)
+            )
+        }
+        persistDiceState()
+    }
+
+    fun onMultiplierTextChanged(raw: String) {
+        val filtered = raw.filter { it.isDigit() || it == '.' }
+        _uiState.update { it.copy(multiplierText = filtered) }
+        val parsed = filtered.toDoubleOrNull() ?: return
+        if (parsed >= 1.0102 && parsed <= 99000.0) {
+            applyMultiplier(parsed, keepText = true)
+        }
+    }
+
+    fun onMultiplierFocusLost() {
+        val state = _uiState.value
+        val parsed = state.multiplierText.toDoubleOrNull()
+        val clamped = (parsed ?: state.multiplier).coerceIn(1.0102, 99000.0)
+        applyMultiplier(clamped, keepText = false)
+    }
+
+    fun applyQuickMultiplier(value: Double) {
+        val clamped = value.coerceIn(1.0102, 99000.0)
+        _uiState.update { state ->
+            val updatedSettings = state.settings.copy(lockedMultiplier = clamped).also {
+                settingsRepo.saveMultiplierSettings(it)
+            }
+            val payoutBase = (100.0 - updatedSettings.houseEdgePercent).coerceIn(50.0, 100.0)
+            val newChance = (payoutBase / clamped).coerceIn(0.01, 98.0)
+            val newTarget = if (state.rollCondition == RollCondition.OVER) {
+                (100.0 - newChance).coerceIn(0.01, 99.99)
+            } else {
+                newChance.coerceIn(0.01, 99.99)
+            }
+            state.copy(
+                multiplier = clamped,
+                multiplierText = formatMult(clamped),
+                winChance = newChance,
+                winChanceText = formatChance(newChance),
+                target = newTarget,
+                targetText = formatTarget(newTarget),
+                settings = updatedSettings
+            )
+        }
+        persistDiceState()
+    }
+
+    private fun applyMultiplier(value: Double, keepText: Boolean) {
+        _uiState.update { state ->
+            val payoutBase = (100.0 - state.settings.houseEdgePercent).coerceIn(50.0, 100.0)
+            val newChance = (payoutBase / value).coerceIn(0.01, 98.0)
+            val newTarget = if (state.rollCondition == RollCondition.OVER) {
+                (100.0 - newChance).coerceIn(2.0, 99.99)
+            } else {
+                newChance.coerceIn(0.01, 98.0)
+            }
+            val updatedSettings = if (state.settings.customMultiplierOverride) {
+                state.settings.copy(lockedMultiplier = value).also {
+                    settingsRepo.saveMultiplierSettings(it)
+                }
+            } else {
+                state.settings
+            }
+            state.copy(
+                multiplier = value,
+                multiplierText = if (keepText) state.multiplierText else formatMult(value),
+                winChance = newChance,
+                winChanceText = formatChance(newChance),
+                target = newTarget,
+                targetText = formatTarget(newTarget),
+                settings = updatedSettings
+            )
+        }
+        persistDiceState()
+    }
+
+    fun onTargetTextChanged(raw: String) {
+        val filtered = raw.filter { it.isDigit() || it == '.' }
+        _uiState.update { it.copy(targetText = filtered) }
+        val parsed = filtered.toDoubleOrNull() ?: return
+        if (parsed in 0.01..99.99) {
+            applyTarget(parsed, keepText = true)
+        }
+    }
+
+    fun onTargetFocusLost() {
+        val state = _uiState.value
+        val clamped = (state.targetText.toDoubleOrNull() ?: state.target).coerceIn(0.01, 99.99)
+        applyTarget(clamped, keepText = false)
+    }
+
+    private fun applyTarget(newTarget: Double, keepText: Boolean = false) {
+        _uiState.update { state ->
+            val clampedTarget = newTarget.coerceIn(0.01, 99.99)
+            val newChance = if (state.rollCondition == RollCondition.OVER) {
+                (100.0 - clampedTarget).coerceIn(0.01, 99.99)
+            } else {
+                clampedTarget.coerceIn(0.01, 99.99)
+            }
+            val payoutBase = (100.0 - state.settings.houseEdgePercent).coerceIn(50.0, 100.0)
+            val newMult = if (state.settings.customMultiplierOverride) {
+                state.settings.lockedMultiplier
+            } else {
+                (payoutBase / newChance).coerceIn(1.0102, 99000.0)
+            }
+            state.copy(
+                target = clampedTarget,
+                targetText = if (keepText) state.targetText else formatTarget(clampedTarget),
+                winChance = newChance,
+                winChanceText = formatChance(newChance),
+                multiplier = newMult,
+                multiplierText = formatMult(newMult)
+            )
+        }
+        persistDiceState()
+    }
+
+    fun onWinChanceTextChanged(raw: String) {
+        val filtered = raw.filter { it.isDigit() || it == '.' }
+        _uiState.update { it.copy(winChanceText = filtered) }
+        val parsed = filtered.toDoubleOrNull() ?: return
+        if (parsed in 0.01..98.0) {
+            applyWinChance(parsed, keepText = true)
+        }
+    }
+
+    fun onWinChanceFocusLost() {
+        val state = _uiState.value
+        val clamped = (state.winChanceText.toDoubleOrNull() ?: state.winChance).coerceIn(0.01, 98.0)
+        applyWinChance(clamped, keepText = false)
+    }
+
+    private fun applyWinChance(newChance: Double, keepText: Boolean = false) {
+        _uiState.update { state ->
+            val clamped = newChance.coerceIn(0.01, 98.0)
+            val payoutBase = (100.0 - state.settings.houseEdgePercent).coerceIn(50.0, 100.0)
+            val newMult = if (state.settings.customMultiplierOverride) {
+                state.settings.lockedMultiplier
+            } else {
+                (payoutBase / clamped).coerceIn(1.0102, 99000.0)
+            }
+            val newTarget = if (state.rollCondition == RollCondition.OVER) {
+                (100.0 - clamped).coerceIn(0.01, 99.99)
+            } else {
+                clamped.coerceIn(0.01, 99.99)
+            }
+            state.copy(
+                winChance = clamped,
+                winChanceText = if (keepText) state.winChanceText else formatChance(clamped),
+                multiplier = newMult,
+                multiplierText = formatMult(newMult),
+                target = newTarget,
+                targetText = formatTarget(newTarget)
+            )
+        }
+        persistDiceState()
+    }
+
+    // ---- Bet amount (works even at 0.00 balance!) ----
+    fun onBetAmountChanged(raw: String) {
+        val filtered = raw.filter { it.isDigit() || it == '.' }
+        val parsed = filtered.toDoubleOrNull()
+        _uiState.update { state ->
+            state.copy(
+                betAmountText = filtered,
+                betAmount = (parsed ?: 0.0).coerceAtLeast(0.0)
+            )
+        }
+        persistDiceState()
+    }
+
+    fun halveBet() {
+        val state = _uiState.value
+        val coin = state.activeCoin
+        if (state.betAmount <= 0.0) {
+            val unit = SupportedCoins.minUnit(coin)
+            _uiState.update {
+                it.copy(
+                    betAmount = unit,
+                    betAmountText = formatBet(unit, coin)
+                )
+            }
+            persistDiceState()
+            return
+        }
+        val factor = state.settings.betStepFactor.coerceAtLeast(1.01)
+        val next = (state.betAmount / factor).coerceAtLeast(0.0)
+        val rounded = roundForCoin(next, coin)
+        _uiState.update {
+            it.copy(
+                betAmount = rounded,
+                betAmountText = formatBet(rounded, coin)
+            )
+        }
+        persistDiceState()
+    }
+
+    fun doubleBet() {
+        val state = _uiState.value
+        if (!state.settings.betStepEnabled) return
+        val coin = state.activeCoin
+        if (state.betAmount <= 0.0) {
+            val unit = SupportedCoins.minUnit(coin)
+            _uiState.update {
+                it.copy(
+                    betAmount = unit,
+                    betAmountText = formatBet(unit, coin)
+                )
+            }
+            persistDiceState()
+            return
+        }
+        val factor = state.settings.betStepFactor.coerceIn(1.01, 1000.0)
+        val unit = SupportedCoins.minUnit(coin)
+        val next = (state.betAmount * factor).coerceAtLeast(0.0)
+        var rounded = roundForCoin(next, coin)
+        if (factor > 1.0 && rounded <= state.betAmount) {
+            rounded = roundForCoin(state.betAmount + unit, coin)
+        }
+        if (state.settings.maxBetLimit > 0.0) {
+            rounded = roundForCoin(rounded.coerceAtMost(state.settings.maxBetLimit), coin)
+        } else if (!state.settings.allowZeroBalance && state.activeBalance > 0.0) {
+            rounded = roundForCoin(rounded.coerceAtMost(state.activeBalance), coin)
+        }
+        _uiState.update {
+            it.copy(
+                betAmount = rounded,
+                betAmountText = formatBet(rounded, coin)
+            )
+        }
+        persistDiceState()
+    }
+
+    // ---- Settings & Editable Multiplier (all instant auto-save!) ----
+    fun updateBetStepFactor(factor: Double) {
+        val safe = factor.coerceIn(1.01, 1000.0)
+        _uiState.update { state ->
+            val updated = state.settings.copy(betStepFactor = safe)
+            settingsRepo.saveMultiplierSettings(updated)
+            state.copy(settings = updated)
+        }
+    }
+
+    fun updateBetStepEnabled(enabled: Boolean) {
+        _uiState.update { state ->
+            val updated = state.settings.copy(betStepEnabled = enabled)
+            settingsRepo.saveMultiplierSettings(updated)
+            state.copy(settings = updated)
+        }
+    }
+
+    fun updateSettings(newSettings: MultiplierSettings, showBanner: Boolean = false) {
+        val sanitized = newSettings.copy(
+            betStepFactor = newSettings.betStepFactor.coerceIn(1.01, 1000.0)
+        )
+        settingsRepo.saveMultiplierSettings(sanitized)
+        _uiState.update { state ->
+            val payoutBase = (100.0 - sanitized.houseEdgePercent).coerceIn(50.0, 100.0)
+            val newMult = if (sanitized.customMultiplierOverride) {
+                sanitized.lockedMultiplier.coerceIn(1.0102, 99000.0)
+            } else {
+                (payoutBase / state.winChance).coerceIn(1.0102, 99000.0)
+            }
+            val newChance = if (sanitized.customMultiplierOverride) {
+                state.winChance
+            } else {
+                (payoutBase / newMult).coerceIn(0.01, 98.0)
+            }
+            val newTarget = if (state.rollCondition == RollCondition.OVER) {
+                (100.0 - newChance).coerceIn(0.01, 99.99)
+            } else {
+                newChance.coerceIn(0.01, 99.99)
+            }
+            val stepText = if (sanitized.betStepFactor % 1.0 == 0.0) {
+                sanitized.betStepFactor.toInt().toString()
+            } else {
+                String.format(Locale.US, "%.2f", sanitized.betStepFactor).trimEnd('0').trimEnd('.')
+            }
+            state.copy(
+                settings = sanitized,
+                statsVisible = sanitized.showLiveStats,
+                multiplier = newMult,
+                multiplierText = formatMult(newMult),
+                winChance = newChance,
+                winChanceText = formatChance(newChance),
+                target = newTarget,
+                targetText = formatTarget(newTarget),
+                statusBanner = if (showBanner) {
+                    "Saved • Button: ${stepText}× | Edge: ${String.format(Locale.US, "%.2f", sanitized.houseEdgePercent)}%"
+                } else {
+                    state.statusBanner
+                }
+            )
+        }
+    }
+
+    // ---- Quick Settings Popover Actions ----
+    fun updateSoundVolume(volume: Float) {
+        val clamped = volume.coerceIn(0f, 1f)
+        _uiState.update { state ->
+            val updated = state.settings.copy(soundVolume = clamped)
+            settingsRepo.saveMultiplierSettings(updated)
+            state.copy(settings = updated)
+        }
+    }
+
+    fun toggleMute() {
+        val current = _uiState.value.settings.soundVolume
+        updateSoundVolume(if (current > 0f) 0f else 0.7f)
+    }
+
+    fun toggleInstantBet() {
+        _uiState.update { state ->
+            val next = !state.settings.instantBet
+            val updated = state.settings.copy(instantBet = next)
+            settingsRepo.saveMultiplierSettings(updated)
+            state.copy(
+                settings = updated,
+                statusBanner = if (next) "Instant Bet enabled" else "Instant Bet disabled"
+            )
+        }
+    }
+
+    fun toggleAnimations() {
+        _uiState.update { state ->
+            val next = !state.settings.animationsEnabled
+            val updated = state.settings.copy(animationsEnabled = next)
+            settingsRepo.saveMultiplierSettings(updated)
+            state.copy(
+                settings = updated,
+                statusBanner = if (next) "Animations enabled" else "Animations disabled"
+            )
+        }
+    }
+
+    fun toggleHotkeys() {
+        _uiState.update { state ->
+            val next = !state.settings.hotkeysEnabled
+            val updated = state.settings.copy(hotkeysEnabled = next)
+            settingsRepo.saveMultiplierSettings(updated)
+            state.copy(
+                settings = updated,
+                statusBanner = if (next) "Hotkeys enabled" else "Hotkeys disabled"
+            )
+        }
+    }
+
+    fun setMaxBetSettings(enabled: Boolean, limit: Double) {
+        val safeLimit = limit.coerceAtLeast(0.0)
+        _uiState.update { state ->
+            val updated = state.settings.copy(
+                maxBetEnabled = enabled,
+                maxBetLimit = safeLimit
+            )
+            settingsRepo.saveMultiplierSettings(updated)
+            state.copy(
+                settings = updated,
+                showMaxBetDialog = false,
+                statusBanner = when {
+                    enabled && safeLimit > 0.0 -> "Max Bet limit set: ${SupportedCoins.formatAmount(safeLimit, state.activeCoin)}"
+                    enabled -> "Max Bet enabled (uses full balance)"
+                    else -> "Max Bet disabled"
+                }
+            )
+        }
+    }
+
+    fun applyMaxBetNow() {
+        val state = _uiState.value
+        val coin = state.activeCoin
+        val target = when {
+            state.settings.maxBetLimit > 0.0 -> state.settings.maxBetLimit
+            state.activeBalance > 0.0 -> state.activeBalance
+            state.betAmount > 0.0 -> state.betAmount
+            else -> SupportedCoins.minUnit(coin)
+        }
+        val rounded = roundForCoin(target.coerceAtLeast(0.0), coin)
+        _uiState.update {
+            it.copy(
+                betAmount = rounded,
+                betAmountText = formatBet(rounded, coin),
+                showMaxBetDialog = false,
+                statusBanner = "Bet set to max: ${SupportedCoins.formatAmount(rounded, coin)}"
+            )
+        }
+    }
+
+    private fun playRollTone(isWin: Boolean, volume: Float) {
+        if (volume <= 0.01f) return
+        val level = (volume * 85f).toInt().coerceIn(5, 100)
+        runCatching {
+            val tg = ToneGenerator(AudioManager.STREAM_MUSIC, level)
+            val tone = if (isWin) ToneGenerator.TONE_PROP_BEEP else ToneGenerator.TONE_PROP_NACK
+            tg.startTone(tone, 55)
+            viewModelScope.launch {
+                delay(120)
+                runCatching { tg.release() }
+            }
+        }
+    }
+
+    // ---- AutoBet & Bot Strategy ----
+    fun updateAutoConfig(config: AutoBetConfig) {
+        settingsRepo.saveAutoBetConfig(config)
+        _uiState.update { it.copy(autoConfig = config) }
+    }
+
+    fun applyBotStrategy(strategy: BotStrategy) {
+        _uiState.update { state ->
+            val updated = when (strategy) {
+                BotStrategy.FLAT -> state.autoConfig.copy(
+                    strategy = strategy,
+                    onWinIncrease = false,
+                    onWinPercent = 0.0,
+                    onLossIncrease = false,
+                    onLossPercent = 0.0
+                )
+                BotStrategy.MARTINGALE -> state.autoConfig.copy(
+                    strategy = strategy,
+                    advancedEnabled = true,
+                    onWinIncrease = false,
+                    onWinPercent = 0.0,
+                    onLossIncrease = true,
+                    onLossPercent = 100.0
+                )
+                BotStrategy.ANTI_MARTINGALE -> state.autoConfig.copy(
+                    strategy = strategy,
+                    advancedEnabled = true,
+                    onWinIncrease = true,
+                    onWinPercent = 100.0,
+                    onLossIncrease = false,
+                    onLossPercent = 0.0
+                )
+                BotStrategy.DALEMBERT -> state.autoConfig.copy(
+                    strategy = strategy,
+                    advancedEnabled = true,
+                    onWinIncrease = false,
+                    onLossIncrease = true
+                )
+                BotStrategy.FIBONACCI -> state.autoConfig.copy(
+                    strategy = strategy,
+                    advancedEnabled = true
+                )
+                BotStrategy.CUSTOM -> state.autoConfig.copy(strategy = strategy, advancedEnabled = true)
+            }
+            settingsRepo.saveAutoBetConfig(updated)
+            state.copy(
+                autoConfig = updated,
+                showStrategySheet = false,
+                statusBanner = "Strategy set: ${strategy.displayName}"
+            )
+        }
+    }
+
+    // ---- Live stats ----
+    fun resetStats() {
+        _uiState.update {
+            it.copy(
+                recentRolls = emptyList(),
+                profitHistory = listOf(0.0),
+                sessionProfit = 0.0,
+                sessionWagered = 0.0,
+                sessionWins = 0,
+                sessionLosses = 0,
+                consecutiveLosses = 0,
+                maxConsecutiveLosses = 0,
+                bustAlertText = null,
+                lastRoll = null
+            )
+        }
+    }
+
+    // ---- Betting Execution (Zero Balance Allowed!) ----
+    fun onPrimaryBetButtonClicked() {
+        val state = _uiState.value
+        if (state.betMode == BetMode.MANUAL) {
+            if (!state.isRolling) {
+                viewModelScope.launch { executeSingleRoll() }
+            }
+        } else {
+            if (state.isAutoRunning) {
+                stopAutoBet()
+            } else {
+                startAutoBet()
+            }
+        }
+    }
+
+    private fun startAutoBet() {
+        val initial = _uiState.value
+        if (!initial.settings.allowZeroBalance && initial.betAmount > initial.activeBalance && initial.betAmount > 0) {
+            _uiState.update { it.copy(statusBanner = "Insufficient balance for bet amount.") }
+            return
+        }
+        baseAutoBetAmount = initial.betAmount
+        fibIndex = 0
+        val count = initial.autoConfig.numberOfBets
+        _uiState.update {
+            it.copy(
+                isAutoRunning = true,
+                autoBetsRemaining = count,
+                statusBanner = null
+            )
+        }
+
+        autoBetJob?.cancel()
+        autoBetJob = viewModelScope.launch {
+            var remaining = count
+            val infinite = count == 0
+            while (_uiState.value.isAutoRunning && (infinite || remaining > 0)) {
+                val result = executeSingleRoll()
+                if (result == null) {
+                    stopAutoBet()
+                    break
+                }
+                if (!infinite) {
+                    remaining -= 1
+                    _uiState.update { it.copy(autoBetsRemaining = remaining) }
+                }
+
+                val current = _uiState.value
+                val cfg = current.autoConfig
+
+                // Stop conditions
+                if (cfg.stopOnProfit > 0 && current.sessionProfit >= cfg.stopOnProfit) {
+                    stopAutoBet("AutoBet stopped: Profit target reached!")
+                    break
+                }
+                if (cfg.stopOnLoss > 0 && current.sessionProfit <= -abs(cfg.stopOnLoss)) {
+                    stopAutoBet("AutoBet stopped: Stop-loss limit hit.")
+                    break
+                }
+                if (cfg.maxConsecutiveLosses > 0 && current.consecutiveLosses >= cfg.maxConsecutiveLosses) {
+                    stopAutoBet("AutoBet stopped: Max loss streak (${cfg.maxConsecutiveLosses}) reached.")
+                    break
+                }
+
+                // Switch Over/Under on loss streak
+                if (!result.isWin && cfg.switchConditionEveryNLosses > 0 &&
+                    current.consecutiveLosses % cfg.switchConditionEveryNLosses == 0
+                ) {
+                    toggleRollCondition()
+                }
+
+                // Adjust next bet size per strategy (never zero-clamped when zero-balance mode is on!)
+                if (cfg.advancedEnabled) {
+                    val nextBet = computeNextAutoBetAmount(result.isWin, current.betAmount, cfg)
+                    val clampedBet = if (current.settings.maxBetLimit > 0.0) {
+                        nextBet.coerceIn(0.0, current.settings.maxBetLimit)
+                    } else if (!current.settings.allowZeroBalance && current.activeBalance > 0.0) {
+                        nextBet.coerceIn(0.0, current.activeBalance)
+                    } else {
+                        nextBet.coerceAtLeast(0.0)
+                    }
+
+                    // Auto-fix on bust if enabled in settings
+                    val finalBet = if (!result.isWin && current.settings.suggestionAutoFixOnBust &&
+                        current.consecutiveLosses >= current.settings.suggestionStreakTarget
+                    ) {
+                        current.settings.suggestionBaseBet.coerceAtLeast(0.0)
+                    } else {
+                        clampedBet
+                    }
+
+                    val rounded = roundForCoin(finalBet, current.activeCoin)
+                    _uiState.update {
+                        it.copy(
+                            betAmount = rounded,
+                            betAmountText = formatBet(rounded, current.activeCoin)
+                        )
+                    }
+                }
+
+                val waitMs = if (current.settings.instantBet) 40L else current.settings.betDelayMs.coerceIn(60L, 5000L)
+                delay(waitMs)
+            }
+            if (_uiState.value.isAutoRunning) {
+                stopAutoBet()
+            }
+        }
+    }
+
+    fun stopAutoBet(message: String? = null) {
+        autoBetJob?.cancel()
+        autoBetJob = null
+        _uiState.update {
+            it.copy(
+                isAutoRunning = false,
+                statusBanner = message ?: it.statusBanner
+            )
+        }
+    }
+
+    private fun computeNextAutoBetAmount(
+        isWin: Boolean,
+        currentBet: Double,
+        cfg: AutoBetConfig
+    ): Double {
+        return when (cfg.strategy) {
+            BotStrategy.FLAT -> baseAutoBetAmount
+            BotStrategy.DALEMBERT -> {
+                if (isWin) (currentBet - baseAutoBetAmount).coerceAtLeast(baseAutoBetAmount)
+                else currentBet + baseAutoBetAmount
+            }
+            BotStrategy.FIBONACCI -> {
+                fibIndex = if (isWin) (fibIndex - 2).coerceAtLeast(0)
+                else (fibIndex + 1).coerceAtMost(fibSeq.lastIndex)
+                baseAutoBetAmount * fibSeq[fibIndex]
+            }
+            BotStrategy.MARTINGALE, BotStrategy.ANTI_MARTINGALE, BotStrategy.CUSTOM -> {
+                if (isWin) {
+                    if (cfg.onWinIncrease && cfg.onWinPercent > 0.0) {
+                        currentBet * (1.0 + cfg.onWinPercent / 100.0)
+                    } else {
+                        baseAutoBetAmount
+                    }
+                } else {
+                    if (cfg.onLossIncrease && cfg.onLossPercent > 0.0) {
+                        currentBet * (1.0 + cfg.onLossPercent / 100.0)
+                    } else {
+                        baseAutoBetAmount
+                    }
+                }
+            }
+        }
+    }
+
+    private suspend fun executeSingleRoll(): RollResult? {
+        val state = _uiState.value
+        val coin = state.activeCoin
+        val amount = state.betAmount
+        if (!state.settings.allowZeroBalance && amount > state.activeBalance && amount > 0) {
+            _uiState.update { it.copy(statusBanner = "Insufficient ${coin.code} balance.") }
+            return null
+        }
+
+        _uiState.update { it.copy(isRolling = true, statusBanner = null) }
+
+        val rollResult: RollResult? = if (state.apiConfig.isLiveMode && state.apiConfig.isConnected && state.apiConfig.apiToken.isNotBlank()) {
+            val apiOutcome = apiClient.placeDiceRoll(
+                mirrorDomain = state.apiConfig.mirrorDomain,
+                apiToken = state.apiConfig.apiToken,
+                amount = amount,
+                target = state.target,
+                condition = state.rollCondition,
+                currencyApiCode = coin.apiCode
+            )
+            apiOutcome.fold(
+                onSuccess = { remote ->
+                    val profit = remote.payout - remote.amount
+                    val isWin = profit > 0.0
+                    RollResult(
+                        id = remote.id.ifEmpty { UUID.randomUUID().toString() },
+                        roll = remote.roll,
+                        target = state.target,
+                        condition = state.rollCondition,
+                        multiplier = if (remote.payoutMultiplier > 0) remote.payoutMultiplier else state.multiplier,
+                        amount = remote.amount,
+                        profit = profit,
+                        isWin = isWin,
+                        coinCode = coin.code,
+                        nonce = (state.lastRoll?.nonce ?: 0L) + 1L,
+                        isLiveApi = true
+                    )
+                },
+                onFailure = { error ->
+                    _uiState.update {
+                        it.copy(
+                            isRolling = false,
+                            statusBanner = error.message ?: "API roll failed"
+                        )
+                    }
+                    null
+                }
+            )
+        } else {
+            _uiState.update {
+                it.copy(
+                    isRolling = false,
+                    showApiLoginSheet = true,
+                    statusBanner = "Connect API first to place bets."
+                )
+            }
+            null
+        }
+
+        if (rollResult == null) return null
+
+        _uiState.update { current ->
+            val nextBalance = (current.activeBalance + rollResult.profit).coerceAtLeast(0.0)
+            val updatedBalances = current.balances.toMutableMap().apply {
+                put(coin.code, nextBalance)
+            }
+            val updatedHistory = (current.recentRolls + rollResult).takeLast(50)
+            val newSessionProfit = current.sessionProfit + rollResult.profit
+            val newProfitSeries = (current.profitHistory + newSessionProfit).takeLast(60)
+            val nextStreak = if (rollResult.isWin) 0 else current.consecutiveLosses + 1
+            val nextMaxStreak = maxOf(current.maxConsecutiveLosses, nextStreak)
+
+            val isTargetStreakHit = current.settings.suggestionStreakTarget > 0 &&
+                nextStreak >= current.settings.suggestionStreakTarget
+            val alert = if (!rollResult.isWin && isTargetStreakHit) {
+                "Grey Streak Alert: $nextStreak in a row!"
+            } else {
+                null
+            }
+            val newBanner = if (alert != null) alert else current.statusBanner
+            val updatedNotifs = if (alert != null && nextStreak == current.settings.suggestionStreakTarget) {
+                (listOf(alert) + current.notifications).take(25)
+            } else {
+                current.notifications
+            }
+
+            current.copy(
+                balances = updatedBalances,
+                lastRoll = rollResult,
+                recentRolls = updatedHistory,
+                profitHistory = newProfitSeries,
+                sessionProfit = newSessionProfit,
+                sessionWagered = current.sessionWagered + rollResult.amount,
+                sessionWins = current.sessionWins + if (rollResult.isWin) 1 else 0,
+                sessionLosses = current.sessionLosses + if (rollResult.isWin) 0 else 1,
+                consecutiveLosses = nextStreak,
+                maxConsecutiveLosses = nextMaxStreak,
+                bustAlertText = alert,
+                statusBanner = newBanner,
+                notifications = updatedNotifs,
+                isRolling = false
+            )
+        }
+
+        playRollTone(rollResult.isWin, _uiState.value.settings.soundVolume)
+        val totalRolls = _uiState.value.sessionWins + _uiState.value.sessionLosses
+        if (!_uiState.value.isAutoRunning || totalRolls % 10 == 0) {
+            syncBalancesQuietly()
+        }
+        return rollResult
+    }
+
+    private fun syncBalancesQuietly() {
+        val cfg = _uiState.value.apiConfig
+        if (!cfg.isLiveMode || !cfg.isConnected || cfg.apiToken.isBlank()) return
+        viewModelScope.launch {
+            apiClient.fetchAccountAndBalances(cfg.mirrorDomain, cfg.apiToken).onSuccess { snapshot ->
+                val merged = SupportedCoins.all.associate { it.code to 0.0 }.toMutableMap()
+                snapshot.balances.forEach { (code, amount) -> merged[code] = amount }
+                settingsRepo.saveCachedBalances(merged)
+                if (snapshot.username.isNotBlank()) {
+                    settingsRepo.saveApiUsername(snapshot.username)
+                }
+                _uiState.update { state ->
+                    state.copy(
+                        balances = merged,
+                        apiConfig = state.apiConfig.copy(
+                            username = snapshot.username.ifBlank { state.apiConfig.username }
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    // ---- API Login ----
+    fun connectStakeApi(mirrorDomain: String, apiToken: String, silent: Boolean = false) {
+        val cleanedToken = apiToken.trim()
+        val cleanedMirror = mirrorDomain
+            .trim()
+            .removePrefix("https://")
+            .removePrefix("http://")
+            .substringBefore("/")
+            .substringBefore("?")
+            .trim()
+            .ifEmpty { "stake.com" }
+        if (cleanedToken.isEmpty()) {
+            _uiState.update {
+                it.copy(apiConfig = it.apiConfig.copy(lastError = "Please paste your API token."))
+            }
+            return
+        }
+        settingsRepo.saveMirrorDomain(cleanedMirror)
+        settingsRepo.saveApiToken(cleanedToken)
+
+        _uiState.update {
+            it.copy(
+                apiConfig = it.apiConfig.copy(
+                    mirrorDomain = cleanedMirror,
+                    apiToken = cleanedToken,
+                    isConnecting = true,
+                    lastError = null
+                )
+            )
+        }
+
+        viewModelScope.launch {
+            val result = apiClient.fetchAccountAndBalances(cleanedMirror, cleanedToken)
+            result.fold(
+                onSuccess = { snapshot ->
+                    val mergedBalances = SupportedCoins.all.associate { it.code to 0.0 }.toMutableMap()
+                    snapshot.balances.forEach { (code, amount) ->
+                        mergedBalances[code] = amount
+                    }
+                    settingsRepo.saveCachedBalances(mergedBalances)
+                    if (snapshot.username.isNotBlank()) {
+                        settingsRepo.saveApiUsername(snapshot.username)
+                    }
+                    _uiState.update { state ->
+                        state.copy(
+                            balances = mergedBalances,
+                            apiConfig = state.apiConfig.copy(
+                                isConnecting = false,
+                                isConnected = true,
+                                isLiveMode = true,
+                                username = snapshot.username,
+                                lastError = null
+                            ),
+                            showApiLoginSheet = if (silent) state.showApiLoginSheet else false,
+                            statusBanner = if (silent) state.statusBanner else "Connected to $cleanedMirror as ${snapshot.username} (${snapshot.balances.size} coins synced)",
+                            notifications = listOf("API Connected: ${snapshot.username} on $cleanedMirror") + state.notifications.take(15)
+                        )
+                    }
+                },
+                onFailure = { error ->
+                    _uiState.update { state ->
+                        state.copy(
+                            apiConfig = state.apiConfig.copy(
+                                isConnecting = false,
+                                isConnected = false,
+                                isLiveMode = false,
+                                lastError = error.message ?: "Connection failed"
+                            ),
+                            statusBanner = if (silent) state.statusBanner else (error.message ?: "Connection failed")
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    private fun formatMult(v: Double): String = String.format(Locale.US, "%.4f", v)
+    private fun formatChance(v: Double): String = String.format(Locale.US, "%.4f", v)
+    private fun formatTarget(v: Double): String = String.format(Locale.US, "%.2f", v)
+    private fun formatBet(v: Double, coin: CoinInfo): String = String.format(Locale.US, "%.${coin.decimals}f", v)
+
+    private fun roundForCoin(value: Double, coin: CoinInfo): Double {
+        val factor = 10.0.pow(coin.decimals.toDouble())
+        return (value * factor).roundToLong() / factor
+    }
+
+    override fun onCleared() {
+        autoBetJob?.cancel()
+        balanceRefreshJob?.cancel()
+        super.onCleared()
+    }
+}

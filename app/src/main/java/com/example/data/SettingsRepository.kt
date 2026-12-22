@@ -1,0 +1,279 @@
+package com.example.data
+
+import android.content.Context
+import android.content.SharedPreferences
+import com.example.model.AutoBetConfig
+import com.example.model.BetMode
+import com.example.model.BotStrategy
+import com.example.model.MultiplierSettings
+import com.example.model.RollCondition
+import com.example.model.SuggestionMode
+import com.example.model.SupportedCoins
+
+/**
+ * Persists all user settings, login credentials, cached balances, AutoBet configuration,
+ * and last dice setup so nothing is lost when restarting the app.
+ */
+class SettingsRepository(context: Context) {
+
+    private val prefs: SharedPreferences =
+        context.getSharedPreferences("stake_dicebot_prefs", Context.MODE_PRIVATE)
+
+    fun saveMultiplierSettings(settings: MultiplierSettings) {
+        prefs.edit()
+            .putFloat(KEY_HOUSE_EDGE, settings.houseEdgePercent.toFloat())
+            .putBoolean(KEY_CUSTOM_MULT_OVERRIDE, settings.customMultiplierOverride)
+            .putFloat(KEY_LOCKED_MULT, settings.lockedMultiplier.toFloat())
+            .putBoolean(KEY_BET_STEP_ENABLED, settings.betStepEnabled)
+            .putFloat(KEY_BET_STEP_FACTOR, settings.betStepFactor.toFloat())
+            .putString(KEY_QUICK_PRESETS, settings.quickPresets.joinToString(","))
+            .putBoolean(KEY_INSTANT_BET, settings.instantBet)
+            .putBoolean(KEY_ANIMATIONS, settings.animationsEnabled)
+            .putLong(KEY_BET_DELAY_MS, settings.betDelayMs)
+            .putBoolean(KEY_SHOW_LIVE_STATS, settings.showLiveStats)
+            .putFloat(KEY_MAX_BET_LIMIT, settings.maxBetLimit.toFloat())
+            .putBoolean(KEY_ALLOW_ZERO_BAL, settings.allowZeroBalance)
+            .putBoolean(KEY_SUGG_ENABLED, settings.suggestionEnabled)
+            .putInt(KEY_SUGG_STREAK_TARGET, settings.suggestionStreakTarget)
+            .putFloat(KEY_SUGG_BASE_BET, settings.suggestionBaseBet.toFloat())
+            .putString(KEY_SUGG_MODE, settings.suggestionMode.name)
+            .putFloat(KEY_SUGG_SELECTED_MULT, settings.suggestionSelectedMult.toFloat())
+            .putBoolean(KEY_SUGG_AUTO_FIX, settings.suggestionAutoFixOnBust)
+            .putFloat(KEY_SOUND_VOLUME, settings.soundVolume)
+            .putBoolean(KEY_HOTKEYS_ENABLED, settings.hotkeysEnabled)
+            .putBoolean(KEY_MAX_BET_ENABLED, settings.maxBetEnabled)
+            .putBoolean(KEY_NOTIF_STATUS_ICON, settings.notifStatusIconEnabled)
+            .putBoolean(KEY_NOTIF_PANEL, settings.notifPanelEnabled)
+            .apply()
+    }
+
+    fun loadMultiplierSettings(): MultiplierSettings {
+        val rawPresets = prefs.getString(KEY_QUICK_PRESETS, null)
+        val presets = rawPresets
+            ?.split(",")
+            ?.mapNotNull { it.trim().toDoubleOrNull() }
+            ?.filter { it >= 1.01 }
+            ?.takeIf { it.isNotEmpty() }
+            ?: listOf(1.25, 1.5, 2.0, 3.0, 5.0, 10.0)
+
+        val modeName = prefs.getString(KEY_SUGG_MODE, SuggestionMode.DOUBLE_ON_LOSS.name)
+        val mode = SuggestionMode.entries.firstOrNull { it.name == modeName }
+            ?: SuggestionMode.DOUBLE_ON_LOSS
+
+        return MultiplierSettings(
+            houseEdgePercent = prefs.getFloat(KEY_HOUSE_EDGE, 1.0f).toDouble(),
+            customMultiplierOverride = prefs.getBoolean(KEY_CUSTOM_MULT_OVERRIDE, false),
+            lockedMultiplier = prefs.getFloat(KEY_LOCKED_MULT, 2.0f).toDouble(),
+            betStepEnabled = prefs.getBoolean(KEY_BET_STEP_ENABLED, true),
+            betStepFactor = prefs.getFloat(KEY_BET_STEP_FACTOR, 2.0f).toDouble(),
+            quickPresets = presets,
+            instantBet = prefs.getBoolean(KEY_INSTANT_BET, false),
+            animationsEnabled = prefs.getBoolean(KEY_ANIMATIONS, true),
+            betDelayMs = prefs.getLong(KEY_BET_DELAY_MS, 180L),
+            showLiveStats = prefs.getBoolean(KEY_SHOW_LIVE_STATS, true),
+            maxBetLimit = prefs.getFloat(KEY_MAX_BET_LIMIT, 0.0f).toDouble(),
+            allowZeroBalance = prefs.getBoolean(KEY_ALLOW_ZERO_BAL, true),
+            suggestionEnabled = prefs.getBoolean(KEY_SUGG_ENABLED, false),
+            suggestionStreakTarget = prefs.getInt(KEY_SUGG_STREAK_TARGET, 5).coerceIn(1, 99),
+            suggestionBaseBet = prefs.getFloat(KEY_SUGG_BASE_BET, 0.01f).toDouble().coerceAtLeast(0.0),
+            suggestionMode = mode,
+            suggestionSelectedMult = prefs.getFloat(KEY_SUGG_SELECTED_MULT, 2.0f).toDouble().coerceAtLeast(1.0102),
+            suggestionAutoFixOnBust = prefs.getBoolean(KEY_SUGG_AUTO_FIX, false),
+            soundVolume = prefs.getFloat(KEY_SOUND_VOLUME, 0.0f).coerceIn(0f, 1f),
+            hotkeysEnabled = prefs.getBoolean(KEY_HOTKEYS_ENABLED, false),
+            maxBetEnabled = prefs.getBoolean(KEY_MAX_BET_ENABLED, false),
+            notifStatusIconEnabled = prefs.getBoolean(KEY_NOTIF_STATUS_ICON, true),
+            notifPanelEnabled = prefs.getBoolean(KEY_NOTIF_PANEL, true)
+        )
+    }
+
+    fun saveAutoBetConfig(config: AutoBetConfig) {
+        prefs.edit()
+            .putInt(KEY_AUTO_NUM_BETS, config.numberOfBets)
+            .putBoolean(KEY_AUTO_ADV_ENABLED, config.advancedEnabled)
+            .putString(KEY_AUTO_STRATEGY, config.strategy.name)
+            .putBoolean(KEY_AUTO_WIN_INC, config.onWinIncrease)
+            .putString(KEY_AUTO_WIN_PCT, config.onWinPercent.toString())
+            .putBoolean(KEY_AUTO_LOSS_INC, config.onLossIncrease)
+            .putString(KEY_AUTO_LOSS_PCT, config.onLossPercent.toString())
+            .putString(KEY_AUTO_STOP_PROFIT, config.stopOnProfit.toString())
+            .putString(KEY_AUTO_STOP_LOSS, config.stopOnLoss.toString())
+            .putInt(KEY_AUTO_SWITCH_LOSSES, config.switchConditionEveryNLosses)
+            .putBoolean(KEY_AUTO_RESET_PROFIT, config.resetOnProfitStep)
+            .putInt(KEY_AUTO_MAX_LOSSES, config.maxConsecutiveLosses)
+            .apply()
+    }
+
+    fun loadAutoBetConfig(): AutoBetConfig {
+        val stratName = prefs.getString(KEY_AUTO_STRATEGY, BotStrategy.CUSTOM.name)
+        val strat = BotStrategy.entries.firstOrNull { it.name == stratName } ?: BotStrategy.CUSTOM
+        return AutoBetConfig(
+            numberOfBets = prefs.getInt(KEY_AUTO_NUM_BETS, 0).coerceAtLeast(0),
+            advancedEnabled = prefs.getBoolean(KEY_AUTO_ADV_ENABLED, false),
+            strategy = strat,
+            onWinIncrease = prefs.getBoolean(KEY_AUTO_WIN_INC, false),
+            onWinPercent = prefs.getString(KEY_AUTO_WIN_PCT, null)?.toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0,
+            onLossIncrease = prefs.getBoolean(KEY_AUTO_LOSS_INC, true),
+            onLossPercent = prefs.getString(KEY_AUTO_LOSS_PCT, null)?.toDoubleOrNull()?.coerceAtLeast(0.0) ?: 100.0,
+            stopOnProfit = prefs.getString(KEY_AUTO_STOP_PROFIT, null)?.toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0,
+            stopOnLoss = prefs.getString(KEY_AUTO_STOP_LOSS, null)?.toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0,
+            switchConditionEveryNLosses = prefs.getInt(KEY_AUTO_SWITCH_LOSSES, 0).coerceAtLeast(0),
+            resetOnProfitStep = prefs.getBoolean(KEY_AUTO_RESET_PROFIT, true),
+            maxConsecutiveLosses = prefs.getInt(KEY_AUTO_MAX_LOSSES, 0).coerceAtLeast(0)
+        )
+    }
+
+    fun saveLastBetState(
+        betAmount: Double,
+        multiplier: Double,
+        target: Double,
+        winChance: Double,
+        condition: RollCondition,
+        betMode: BetMode
+    ) {
+        prefs.edit()
+            .putString(KEY_LAST_BET_AMOUNT, betAmount.toString())
+            .putString(KEY_LAST_MULTIPLIER, multiplier.toString())
+            .putString(KEY_LAST_TARGET, target.toString())
+            .putString(KEY_LAST_WIN_CHANCE, winChance.toString())
+            .putString(KEY_LAST_CONDITION, condition.name)
+            .putString(KEY_LAST_BET_MODE, betMode.name)
+            .apply()
+    }
+
+    fun loadLastBetAmount(): Double =
+        prefs.getString(KEY_LAST_BET_AMOUNT, null)?.toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0
+
+    fun loadLastMultiplier(fallback: Double): Double =
+        prefs.getString(KEY_LAST_MULTIPLIER, null)?.toDoubleOrNull()?.coerceIn(1.0102, 99000.0) ?: fallback
+
+    fun loadLastTarget(fallback: Double): Double =
+        prefs.getString(KEY_LAST_TARGET, null)?.toDoubleOrNull()?.coerceIn(0.01, 99.99) ?: fallback
+
+    fun loadLastWinChance(fallback: Double): Double =
+        prefs.getString(KEY_LAST_WIN_CHANCE, null)?.toDoubleOrNull()?.coerceIn(0.01, 98.0) ?: fallback
+
+    fun loadLastCondition(): RollCondition {
+        val name = prefs.getString(KEY_LAST_CONDITION, RollCondition.OVER.name)
+        return RollCondition.entries.firstOrNull { it.name == name } ?: RollCondition.OVER
+    }
+
+    fun loadLastBetMode(): BetMode {
+        val name = prefs.getString(KEY_LAST_BET_MODE, BetMode.MANUAL.name)
+        return BetMode.entries.firstOrNull { it.name == name } ?: BetMode.MANUAL
+    }
+
+    fun saveStatsUiState(expanded: Boolean, pinned: Boolean) {
+        prefs.edit()
+            .putBoolean(KEY_STATS_EXPANDED, expanded)
+            .putBoolean(KEY_STATS_PINNED, pinned)
+            .apply()
+    }
+
+    fun loadStatsExpanded(): Boolean = prefs.getBoolean(KEY_STATS_EXPANDED, true)
+    fun loadStatsPinned(): Boolean = prefs.getBoolean(KEY_STATS_PINNED, false)
+
+    fun saveActiveCoin(coinCode: String) {
+        prefs.edit().putString(KEY_ACTIVE_COIN, coinCode).apply()
+    }
+
+    fun loadActiveCoin(): String = prefs.getString(KEY_ACTIVE_COIN, "INR") ?: "INR"
+
+    fun saveMirrorDomain(domain: String) {
+        prefs.edit().putString(KEY_MIRROR_DOMAIN, domain).apply()
+    }
+
+    fun loadMirrorDomain(): String = prefs.getString(KEY_MIRROR_DOMAIN, "stake.com") ?: "stake.com"
+
+    fun saveApiToken(token: String) {
+        prefs.edit().putString(KEY_API_TOKEN, token).apply()
+    }
+
+    fun loadApiToken(): String = prefs.getString(KEY_API_TOKEN, "") ?: ""
+
+    fun saveApiUsername(username: String) {
+        prefs.edit().putString(KEY_API_USERNAME, username).apply()
+    }
+
+    fun loadApiUsername(): String = prefs.getString(KEY_API_USERNAME, "") ?: ""
+
+    fun saveCachedBalances(balances: Map<String, Double>) {
+        val editor = prefs.edit()
+        balances.forEach { (code, value) ->
+            editor.putString("cached_bal_$code", value.toString())
+        }
+        editor.apply()
+    }
+
+    fun loadCachedBalances(): Map<String, Double> {
+        return SupportedCoins.all.associate { coin ->
+            val saved = prefs.getString("cached_bal_${coin.code}", null)?.toDoubleOrNull() ?: 0.0
+            coin.code to saved.coerceAtLeast(0.0)
+        }
+    }
+
+    fun saveSimBalance(coinCode: String, balance: Double) {
+        prefs.edit().putString("sim_bal_$coinCode", balance.toString()).apply()
+    }
+
+    fun loadSimBalance(coinCode: String, fallback: Double): Double {
+        return prefs.getString("sim_bal_$coinCode", null)?.toDoubleOrNull() ?: fallback
+    }
+
+    fun saveBalanceHidden(hidden: Boolean) {
+        prefs.edit().putBoolean(KEY_BALANCE_HIDDEN, hidden).apply()
+    }
+
+    fun loadBalanceHidden(): Boolean = prefs.getBoolean(KEY_BALANCE_HIDDEN, false)
+
+    private companion object {
+        const val KEY_BALANCE_HIDDEN = "balance_hidden"
+        const val KEY_HOUSE_EDGE = "house_edge"
+        const val KEY_CUSTOM_MULT_OVERRIDE = "custom_mult_override"
+        const val KEY_LOCKED_MULT = "locked_mult"
+        const val KEY_BET_STEP_ENABLED = "bet_step_enabled"
+        const val KEY_BET_STEP_FACTOR = "bet_step_factor"
+        const val KEY_QUICK_PRESETS = "quick_presets"
+        const val KEY_INSTANT_BET = "instant_bet"
+        const val KEY_ANIMATIONS = "animations"
+        const val KEY_BET_DELAY_MS = "bet_delay_ms"
+        const val KEY_SHOW_LIVE_STATS = "show_live_stats"
+        const val KEY_MAX_BET_LIMIT = "max_bet_limit"
+        const val KEY_ALLOW_ZERO_BAL = "allow_zero_bal"
+        const val KEY_SUGG_ENABLED = "sugg_enabled"
+        const val KEY_SUGG_STREAK_TARGET = "sugg_streak_target"
+        const val KEY_SUGG_BASE_BET = "sugg_base_bet"
+        const val KEY_SUGG_MODE = "sugg_mode"
+        const val KEY_SUGG_SELECTED_MULT = "sugg_selected_mult"
+        const val KEY_SUGG_AUTO_FIX = "sugg_auto_fix"
+        const val KEY_SOUND_VOLUME = "sound_volume"
+        const val KEY_HOTKEYS_ENABLED = "hotkeys_enabled"
+        const val KEY_MAX_BET_ENABLED = "max_bet_enabled"
+        const val KEY_NOTIF_STATUS_ICON = "notif_status_icon"
+        const val KEY_NOTIF_PANEL = "notif_panel"
+        const val KEY_AUTO_NUM_BETS = "auto_num_bets"
+        const val KEY_AUTO_ADV_ENABLED = "auto_adv_enabled"
+        const val KEY_AUTO_STRATEGY = "auto_strategy"
+        const val KEY_AUTO_WIN_INC = "auto_win_inc"
+        const val KEY_AUTO_WIN_PCT = "auto_win_pct"
+        const val KEY_AUTO_LOSS_INC = "auto_loss_inc"
+        const val KEY_AUTO_LOSS_PCT = "auto_loss_pct"
+        const val KEY_AUTO_STOP_PROFIT = "auto_stop_profit"
+        const val KEY_AUTO_STOP_LOSS = "auto_stop_loss"
+        const val KEY_AUTO_SWITCH_LOSSES = "auto_switch_losses"
+        const val KEY_AUTO_RESET_PROFIT = "auto_reset_profit"
+        const val KEY_AUTO_MAX_LOSSES = "auto_max_losses"
+        const val KEY_LAST_BET_AMOUNT = "last_bet_amount"
+        const val KEY_LAST_MULTIPLIER = "last_multiplier"
+        const val KEY_LAST_TARGET = "last_target"
+        const val KEY_LAST_WIN_CHANCE = "last_win_chance"
+        const val KEY_LAST_CONDITION = "last_condition"
+        const val KEY_LAST_BET_MODE = "last_bet_mode"
+        const val KEY_STATS_EXPANDED = "stats_expanded"
+        const val KEY_STATS_PINNED = "stats_pinned"
+        const val KEY_ACTIVE_COIN = "active_coin"
+        const val KEY_MIRROR_DOMAIN = "mirror_domain"
+        const val KEY_API_TOKEN = "api_token"
+        const val KEY_API_USERNAME = "api_username"
+    }
+}
