@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
@@ -22,6 +23,8 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -50,6 +53,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.audio.SoundEffectsPlayer
+import com.example.data.DisplayCurrency
+import com.example.data.ExchangeRates
 import com.example.model.CoinInfo
 import com.example.model.LossSoundOption
 import com.example.model.MultiplierSettings
@@ -60,6 +65,7 @@ import com.example.model.calculateGreyToBust
 import com.example.model.formatMultCompact
 import com.example.model.formatRiskPercent
 import com.example.ui.components.formatStepButtonLabel
+import com.example.ui.components.formatUnitRateCompact
 import com.example.ui.theme.InterFontFamily
 import com.example.ui.theme.StakeAmberWarn
 import com.example.ui.theme.StakeBgDeep
@@ -89,6 +95,10 @@ fun SettingsBottomSheet(
     gameMultiplier: Double = 2.0,
     winChance: Double = 49.5,
     balanceHidden: Boolean = false,
+    exchangeRates: ExchangeRates = ExchangeRates(),
+    isRefreshingRates: Boolean = false,
+    onUpdateDisplayCurrency: (DisplayCurrency) -> Unit = {},
+    onRefreshRates: () -> Unit = {},
     onUpdateBetStepFactor: (Double) -> Unit = {},
     onUpdateBetStepEnabled: (Boolean) -> Unit = {},
     onApplySettings: (MultiplierSettings) -> Unit,
@@ -464,7 +474,72 @@ fun SettingsBottomSheet(
                 }
             }
 
-            // 2. Grey Streak Alert (in-app vibration & sound, no notification)
+            // 2. Display Currency (INR / USDT / USD converted coin values & fiat betting)
+            SectionCard(title = "Display Currency (INR / USDT / USD)") {
+                SoundChoiceRow(
+                    label = "Show Coin Values & Bet In",
+                    options = DisplayCurrency.entries.map { it to it.label },
+                    selected = settings.displayCurrency,
+                    activeColor = StakeBluePrimary,
+                    testTagPrefix = "settings_display_currency",
+                    onSelect = onUpdateDisplayCurrency
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    val summaryText = remember(exchangeRates, settings.displayCurrency, isRefreshingRates) {
+                        val target = if (settings.displayCurrency == DisplayCurrency.OFF) DisplayCurrency.INR else settings.displayCurrency
+                        val usdcRate = exchangeRates.ratePerCoin(SupportedCoins.USDC, target)
+                        val btcRate = exchangeRates.ratePerCoin(SupportedCoins.BTC, target)
+                        when {
+                            isRefreshingRates && !exchangeRates.hasRates -> "Fetching live rates..."
+                            usdcRate != null && btcRate != null -> {
+                                if (target == DisplayCurrency.USDT) {
+                                    "1 BTC = ${formatUnitRateCompact(btcRate, target)} • 1 USD = ₹${String.format(java.util.Locale.US, "%.2f", exchangeRates.usdToInr)}"
+                                } else {
+                                    "1 USDC = ${formatUnitRateCompact(usdcRate, target)} • 1 BTC = ${formatUnitRateCompact(btcRate, target)}"
+                                }
+                            }
+                            else -> "Rates unavailable — tap refresh"
+                        }
+                    }
+                    Text(
+                        text = summaryText,
+                        color = StakeTextMuted,
+                        fontFamily = InterFontFamily,
+                        fontSize = 11.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        style = TextStyle(fontFeatureSettings = "tnum"),
+                        modifier = Modifier.weight(1f)
+                    )
+                    IconButton(
+                        onClick = onRefreshRates,
+                        enabled = !isRefreshingRates,
+                        modifier = Modifier.testTag("settings_refresh_rates_button")
+                    ) {
+                        if (isRefreshingRates) {
+                            CircularProgressIndicator(
+                                color = StakeBluePrimary,
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Filled.Refresh,
+                                contentDescription = "Refresh Live Exchange Rates",
+                                tint = StakeTextSecondary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            // 3. Grey Streak Alert (in-app vibration & sound, no notification)
             SectionCard(title = "Grey Streak Alert") {
                 SheetInputField(
                     label = "Alert From Grey Loss Streak",
@@ -535,7 +610,7 @@ fun SettingsBottomSheet(
                 }
             }
 
-            // 3. Sounds (choose distinct Green win, Grey loss, and Streak alert tones)
+            // 4. Sounds (choose distinct Green win, Grey loss, and Streak alert tones)
             SectionCard(title = "Sounds") {
                 SoundChoiceRow(
                     label = "Green (Win) Sound",
@@ -574,7 +649,7 @@ fun SettingsBottomSheet(
                 )
             }
 
-            // 4. Notifications (separate toggles for status bar S logo icon & live AutoBet panel)
+            // 5. Notifications (separate toggles for status bar S logo icon & live AutoBet panel)
             SectionCard(title = "Live AutoBet Notification") {
                 ToggleRow("Show Status Bar Icon", settings.notifStatusIconEnabled) { checked ->
                     patch { it.copy(notifStatusIconEnabled = checked) }

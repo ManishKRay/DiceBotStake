@@ -61,11 +61,15 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.data.DisplayCurrency
+import com.example.data.ExchangeRates
+import com.example.data.formatDisplayAmount
 import com.example.model.CoinInfo
 import com.example.model.STAKE_MIRRORS
 import com.example.model.StakeApiConfig
 import com.example.model.SupportedCoins
 import com.example.ui.components.CoinBadge
+import com.example.ui.components.formatUnitRateCompact
 import com.example.ui.theme.InterFontFamily
 import com.example.ui.theme.StakeAmberWarn
 import com.example.ui.theme.StakeBgDeep
@@ -437,6 +441,8 @@ fun WalletCoinsBottomSheet(
     balances: Map<String, Double>,
     balanceHidden: Boolean,
     isLiveMode: Boolean,
+    displayCurrency: DisplayCurrency = DisplayCurrency.INR,
+    exchangeRates: ExchangeRates = ExchangeRates(),
     onSelectCoin: (CoinInfo) -> Unit,
     onOpenApiLogin: () -> Unit,
     onDismiss: () -> Unit
@@ -524,6 +530,10 @@ fun WalletCoinsBottomSheet(
                 items(filteredCoins, key = { it.code }) { coin ->
                     val isSelected = coin.code == activeCoin.code
                     val balance = balances[coin.code] ?: 0.0
+                    val showConversion = displayCurrency != DisplayCurrency.OFF &&
+                        !coin.code.equals(displayCurrency.code, ignoreCase = true)
+                    val unitRate = if (showConversion) exchangeRates.ratePerCoin(coin, displayCurrency) else null
+                    val convertedBal = if (showConversion && unitRate != null) balance * unitRate else null
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -539,7 +549,10 @@ fun WalletCoinsBottomSheet(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f, fill = false)
+                        ) {
                             CoinBadge(coin = coin, size = 28.dp, preferRectFlag = false)
                             Spacer(modifier = Modifier.width(10.dp))
                             Column {
@@ -551,22 +564,42 @@ fun WalletCoinsBottomSheet(
                                     fontSize = 14.sp
                                 )
                                 Text(
-                                    text = coin.name,
+                                    text = if (unitRate != null) {
+                                        "${coin.name} • ${formatUnitRateCompact(unitRate, displayCurrency)}"
+                                    } else {
+                                        coin.name
+                                    },
                                     color = StakeTextMuted,
                                     fontFamily = InterFontFamily,
-                                    fontSize = 11.sp
+                                    fontSize = 11.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                         }
 
+                        Spacer(modifier = Modifier.width(8.dp))
+
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                text = if (balanceHidden) "••••••" else SupportedCoins.formatAmount(balance, coin),
-                                color = StakeTextPrimary,
-                                fontFamily = InterFontFamily,
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 13.5.sp
-                            )
+                            Column(horizontalAlignment = Alignment.End) {
+                                Text(
+                                    text = if (balanceHidden) "••••••" else SupportedCoins.formatAmount(balance, coin),
+                                    color = StakeTextPrimary,
+                                    fontFamily = InterFontFamily,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 13.5.sp,
+                                    style = TextStyle(fontFeatureSettings = "tnum")
+                                )
+                                if (!balanceHidden && convertedBal != null) {
+                                    Text(
+                                        text = "≈ ${formatDisplayAmount(convertedBal, displayCurrency, includeSymbol = displayCurrency != DisplayCurrency.USDT, includeCode = displayCurrency == DisplayCurrency.USDT)}",
+                                        color = StakeTextMuted,
+                                        fontFamily = InterFontFamily,
+                                        fontSize = 11.sp,
+                                        style = TextStyle(fontFeatureSettings = "tnum")
+                                    )
+                                }
+                            }
                             if (isSelected) {
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Icon(

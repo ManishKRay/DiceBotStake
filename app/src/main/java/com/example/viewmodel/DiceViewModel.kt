@@ -8,8 +8,12 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.audio.SoundEffectsPlayer
+import com.example.data.DisplayCurrency
+import com.example.data.ExchangeRateClient
 import com.example.data.SettingsRepository
 import com.example.data.StakeApiClient
+import com.example.data.effectiveBetDecimals
+import com.example.data.isPureFiat
 import com.example.model.AutoBetConfig
 import com.example.model.BetMode
 import com.example.model.BotStrategy
@@ -40,12 +44,14 @@ class DiceViewModel(application: Application) : AndroidViewModel(application) {
 
     private val settingsRepo = SettingsRepository(application)
     private val apiClient = StakeApiClient()
+    private val exchangeRateClient = ExchangeRateClient()
 
     private val _uiState = MutableStateFlow(createInitialState())
     val uiState: StateFlow<DiceUiState> = _uiState.asStateFlow()
 
     private var autoBetJob: Job? = null
     private var balanceRefreshJob: Job? = null
+    private var rateRefreshJob: Job? = null
     private var baseAutoBetAmount: Double = 0.03
     private var fibIndex: Int = 0
     private var lastBgNotifUpdateMs: Long = 0L
@@ -60,6 +66,54 @@ class DiceViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
         startAutoBalanceRefreshLoop()
+        startExchangeRateRefreshLoop()
+    }
+
+    private fun startExchangeRateRefreshLoop() {
+        rateRefreshJob?.cancel()
+        rateRefreshJob = viewModelScope.launch {
+            delay(650L)
+            while (true) {
+                refreshExchangeRatesInternal()
+                delay(5 * 60_000L)
+            }
+        }
+    }
+
+    fun refreshExchangeRates() {
+        viewModelScope.launch {
+            refreshExchangeRatesInternal()
+        }
+    }
+
+    private suspend fun refreshExchangeRatesInternal() {
+        if (_uiState.value.isRefreshingRates) return
+        _uiState.update { it.copy(isRefreshingRates = true) }
+        val res = exchangeRateClient.fetchLiveRates()
+        res.fold(
+            onSuccess = { rates ->
+                settingsRepo.saveExchangeRates(rates)
+                _uiState.update { it.copy(exchangeRates = rates, isRefreshingRates = false) }
+            },
+            onFailure = {
+                _uiState.update { it.copy(isRefreshingRates = false) }
+            }
+        )
+    }
+
+    fun updateDisplayCurrency(currency: DisplayCurrency) {
+        _uiState.update { state ->
+            val updated = state.settings.copy(displayCurrency = currency)
+            settingsRepo.saveMultiplierSettings(updated)
+            state.copy(
+                settings = updated,
+                isEditingFiatBet = false,
+                betFiatText = ""
+            )
+        }
+        if (currency != DisplayCurrency.OFF && !_uiState.value.exchangeRates.hasRates) {
+            refreshExchangeRates()
+        }
     }
 
     private fun startAutoBalanceRefreshLoop() {
@@ -150,7 +204,8 @@ class DiceViewModel(application: Application) : AndroidViewModel(application) {
                 isLiveMode = false
             ),
             balanceHidden = settingsRepo.loadBalanceHidden(),
-            notifications = emptyList()
+            notifications = emptyList(),
+            exchangeRates = settingsRepo.loadExchangeRates()
         )
     }
 
@@ -230,6 +285,8 @@ class DiceViewModel(application: Application) : AndroidViewModel(application) {
                 activeCoin = coin,
                 betAmount = newBet,
                 betAmountText = formatBet(newBet, coin),
+                isEditingFiatBet = false,
+                betFiatText = "",
                 showWalletSheet = false,
                 showCoinDropdown = false,
                 statusBanner = null
@@ -500,21 +557,66 @@ class DiceViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { state ->
             state.copy(
                 betAmountText = filtered,
-                betAmount = (parsed ?: 0.0).coerceAtLeast(0.0)
+                betAmount = (parsed ?: 0.0).coerceAtLeast(0.0),
+                isEditingFiatBet = false,
+                betFiatText = ""
             )
         }
         persistDiceState()
     }
 
+    /** Handles typing inside the converted INR/USD/USDT Bet Amount box (exact underlying crypto saved). */
+    fun onFiatBetAmountChanged(raw: String) {
+        val filtered = raw.filter { it.isDigit() || it == '.' }
+        val parsed = filtered.toDoubleOrNull()
+        _uiState.update { state ->
+            val coin = state.activeCoin
+            val target = state.settings.displayCurrency
+            val cryptoAmount = if (parsed != null && parsed > 0.0) {
+                state.exchangeRates.convertToCoin(parsed, target, coin)?.let {
+                    roundForBetStep(it, coin, useExactCrypto = !isPureFiat(coin))
+                } ?: state.betAmount
+            } else {
+                0.0
+            }
+            state.copy(
+                betFiatText = filtered,
+                isEditingFiatBet = true,
+                betAmount = cryptoAmount.coerceAtLeast(0.0),
+                betAmountText = formatBetExact(cryptoAmount.coerceAtLeast(0.0), coin, !isPureFiat(coin))
+            )
+        }
+        persistDiceState()
+    }
+
+    private fun useExactCryptoForState(state: DiceUiState): Boolean =
+        !isPureFiat(state.activeCoin) &&
+            state.settings.displayCurrency != DisplayCurrency.OFF &&
+            state.exchangeRates.ratePerCoin(state.activeCoin, state.settings.displayCurrency) != null
+
+    private fun roundForBetStep(value: Double, coin: CoinInfo, useExactCrypto: Boolean): Double {
+        val decimals = if (useExactCrypto) effectiveBetDecimals(coin) else coin.decimals
+        val factor = 10.0.pow(decimals.toDouble())
+        return (value * factor).roundToLong() / factor
+    }
+
+    private fun formatBetExact(value: Double, coin: CoinInfo, useExactCrypto: Boolean): String {
+        val decimals = if (useExactCrypto) effectiveBetDecimals(coin) else coin.decimals
+        return String.format(Locale.US, "%.${decimals}f", value.coerceAtLeast(0.0))
+    }
+
     fun halveBet() {
         val state = _uiState.value
         val coin = state.activeCoin
+        val exactCrypto = useExactCryptoForState(state)
         if (state.betAmount <= 0.0) {
-            val unit = SupportedCoins.minUnit(coin)
+            val unit = if (exactCrypto) 0.00000001 else SupportedCoins.minUnit(coin)
             _uiState.update {
                 it.copy(
                     betAmount = unit,
-                    betAmountText = formatBet(unit, coin)
+                    betAmountText = formatBetExact(unit, coin, exactCrypto),
+                    isEditingFiatBet = false,
+                    betFiatText = ""
                 )
             }
             persistDiceState()
@@ -522,11 +624,13 @@ class DiceViewModel(application: Application) : AndroidViewModel(application) {
         }
         val factor = state.settings.betStepFactor.coerceAtLeast(1.01)
         val next = (state.betAmount / factor).coerceAtLeast(0.0)
-        val rounded = roundForCoin(next, coin)
+        val rounded = roundForBetStep(next, coin, exactCrypto)
         _uiState.update {
             it.copy(
                 betAmount = rounded,
-                betAmountText = formatBet(rounded, coin)
+                betAmountText = formatBetExact(rounded, coin, exactCrypto),
+                isEditingFiatBet = false,
+                betFiatText = ""
             )
         }
         persistDiceState()
@@ -536,33 +640,38 @@ class DiceViewModel(application: Application) : AndroidViewModel(application) {
         val state = _uiState.value
         if (!state.settings.betStepEnabled) return
         val coin = state.activeCoin
+        val exactCrypto = useExactCryptoForState(state)
         if (state.betAmount <= 0.0) {
-            val unit = SupportedCoins.minUnit(coin)
+            val unit = if (exactCrypto) 0.00000001 else SupportedCoins.minUnit(coin)
             _uiState.update {
                 it.copy(
                     betAmount = unit,
-                    betAmountText = formatBet(unit, coin)
+                    betAmountText = formatBetExact(unit, coin, exactCrypto),
+                    isEditingFiatBet = false,
+                    betFiatText = ""
                 )
             }
             persistDiceState()
             return
         }
         val factor = state.settings.betStepFactor.coerceIn(1.01, 1000.0)
-        val unit = SupportedCoins.minUnit(coin)
+        val unit = if (exactCrypto) 0.00000001 else SupportedCoins.minUnit(coin)
         val next = (state.betAmount * factor).coerceAtLeast(0.0)
-        var rounded = roundForCoin(next, coin)
+        var rounded = roundForBetStep(next, coin, exactCrypto)
         if (factor > 1.0 && rounded <= state.betAmount) {
-            rounded = roundForCoin(state.betAmount + unit, coin)
+            rounded = roundForBetStep(state.betAmount + unit, coin, exactCrypto)
         }
         if (state.settings.maxBetLimit > 0.0) {
-            rounded = roundForCoin(rounded.coerceAtMost(state.settings.maxBetLimit), coin)
+            rounded = roundForBetStep(rounded.coerceAtMost(state.settings.maxBetLimit), coin, exactCrypto)
         } else if (!state.settings.allowZeroBalance && state.activeBalance > 0.0) {
-            rounded = roundForCoin(rounded.coerceAtMost(state.activeBalance), coin)
+            rounded = roundForBetStep(rounded.coerceAtMost(state.activeBalance), coin, exactCrypto)
         }
         _uiState.update {
             it.copy(
                 betAmount = rounded,
-                betAmountText = formatBet(rounded, coin)
+                betAmountText = formatBetExact(rounded, coin, exactCrypto),
+                isEditingFiatBet = false,
+                betFiatText = ""
             )
         }
         persistDiceState()
@@ -1109,7 +1218,7 @@ class DiceViewModel(application: Application) : AndroidViewModel(application) {
                 mirrorDomain = apiCfg.mirrorDomain,
                 apiToken = apiCfg.apiToken,
                 amount = amount,
-                amountDecimals = coin.decimals,
+                amountDecimals = if (!isPureFiat(coin) && amount > 0.0 && amount < 0.01) 8 else coin.decimals,
                 target = cleanTarget,
                 condition = state.rollCondition,
                 currencyApiCode = coin.apiCode
@@ -1339,6 +1448,7 @@ class DiceViewModel(application: Application) : AndroidViewModel(application) {
     override fun onCleared() {
         autoBetJob?.cancel()
         balanceRefreshJob?.cancel()
+        rateRefreshJob?.cancel()
         super.onCleared()
     }
 }

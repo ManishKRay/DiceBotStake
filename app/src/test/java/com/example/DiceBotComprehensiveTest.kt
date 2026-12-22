@@ -6,8 +6,12 @@ import android.content.Intent
 import androidx.core.content.ContextCompat
 import androidx.test.core.app.ApplicationProvider
 import com.example.audio.SoundEffectsPlayer
+import com.example.data.DisplayCurrency
+import com.example.data.ExchangeRates
 import com.example.data.SettingsRepository
 import com.example.data.StakeApiClient
+import com.example.data.formatCoinExactWithCode
+import com.example.data.formatDisplayAmount
 import com.example.model.AutoBetConfig
 import com.example.model.BetMode
 import com.example.model.BotStrategy
@@ -517,5 +521,62 @@ class DiceBotComprehensiveTest {
         assertTrue(restored.uiState.value.balanceHidden)
         assertTrue(restored.uiState.value.settings.instantBet)
         assertFalse(restored.uiState.value.settings.animationsEnabled)
+    }
+
+    @Test
+    fun testDisplayCurrencyAndExchangeRatesPersistenceAndFormatting() {
+        val sampleRates = ExchangeRates(
+            usdPrices = mapOf(
+                "USD" to 1.0,
+                "USDC" to 1.0,
+                "USDT" to 1.0,
+                "BTC" to 90000.0,
+                "ETH" to 3000.0
+            ),
+            usdToInr = 92.0,
+            usdtToUsd = 1.0,
+            updatedAtMs = 1700000000000L
+        )
+
+        // JSON persistence round-trip via SettingsRepository
+        repo.saveExchangeRates(sampleRates)
+        val loadedRates = repo.loadExchangeRates()
+        assertTrue(loadedRates.hasRates)
+        assertEquals(92.0, loadedRates.usdToInr, 0.0001)
+        assertEquals(90000.0, loadedRates.usdPrices["BTC"] ?: 0.0, 0.0001)
+        assertEquals(1700000000000L, loadedRates.updatedAtMs)
+
+        // Exact Stake screenshot sequence: 0.00008192 -> 0.00016384 -> 0.00032768 -> 0.00065536 USDC
+        assertEquals("0.00008192 USDC", formatCoinExactWithCode(0.00008192, SupportedCoins.USDC))
+        assertEquals("₹0.01", formatDisplayAmount(loadedRates.convert(0.00008192, SupportedCoins.USDC, DisplayCurrency.INR)!!, DisplayCurrency.INR))
+        assertEquals("₹0.02", formatDisplayAmount(loadedRates.convert(0.00016384, SupportedCoins.USDC, DisplayCurrency.INR)!!, DisplayCurrency.INR))
+        assertEquals("₹0.03", formatDisplayAmount(loadedRates.convert(0.00032768, SupportedCoins.USDC, DisplayCurrency.INR)!!, DisplayCurrency.INR))
+        assertEquals("₹0.06", formatDisplayAmount(loadedRates.convert(0.00065536, SupportedCoins.USDC, DisplayCurrency.INR)!!, DisplayCurrency.INR))
+
+        // Reverse conversion INR -> BTC & USDT display formatting
+        val btcFromInr = loadedRates.convertToCoin(82800.0, DisplayCurrency.INR, SupportedCoins.BTC)!!
+        assertEquals(82800.0 / (90000.0 * 92.0), btcFromInr, 1e-10)
+        assertEquals("$90000.00", formatDisplayAmount(loadedRates.convert(1.0, SupportedCoins.BTC, DisplayCurrency.USD)!!, DisplayCurrency.USD))
+        assertEquals("90000.00 USDT", formatDisplayAmount(loadedRates.convert(1.0, SupportedCoins.BTC, DisplayCurrency.USDT)!!, DisplayCurrency.USDT, includeCode = true))
+
+        // DisplayCurrency setting persists across ViewModel restarts
+        val vm = DiceViewModel(app)
+        vm.updateDisplayCurrency(DisplayCurrency.USDT)
+        assertEquals(DisplayCurrency.USDT, repo.loadMultiplierSettings().displayCurrency)
+        val reloadedVm = DiceViewModel(app)
+        assertEquals(DisplayCurrency.USDT, reloadedVm.uiState.value.settings.displayCurrency)
+        assertTrue(reloadedVm.uiState.value.exchangeRates.hasRates)
+
+        // Fiat bet entry updates underlying crypto amount with 8 decimals
+        reloadedVm.selectCoin(SupportedCoins.USDC)
+        reloadedVm.updateDisplayCurrency(DisplayCurrency.INR)
+        reloadedVm.onFiatBetAmountChanged("9.20")
+        assertEquals(0.1, reloadedVm.uiState.value.betAmount, 1e-6)
+        assertEquals("9.20", reloadedVm.uiState.value.betFiatText)
+        assertTrue(reloadedVm.uiState.value.isEditingFiatBet)
+        // Double clears fiat editing text so input tracks exact computed fiat
+        reloadedVm.doubleBet()
+        assertEquals(0.2, reloadedVm.uiState.value.betAmount, 1e-6)
+        assertFalse(reloadedVm.uiState.value.isEditingFiatBet)
     }
 }

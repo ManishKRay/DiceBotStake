@@ -1,5 +1,8 @@
 package com.example.model
 
+import com.example.data.DisplayCurrency
+import com.example.data.ExchangeRates
+
 enum class BetMode {
     MANUAL,
     AUTO
@@ -92,7 +95,8 @@ data class MultiplierSettings(
     val maxBetEnabled: Boolean = false,
     val notifStatusIconEnabled: Boolean = true, // Small circular S icon beside clock
     val notifPanelEnabled: Boolean = true,      // Ongoing AutoBet notification panel & lock screen card
-    val showFlatBustIn: Boolean = true          // Show Flat Bet Bust In beside BUST in header & Bal Bust card
+    val showFlatBustIn: Boolean = true,         // Show Flat Bet Bust In beside BUST in header & Bal Bust card
+    val displayCurrency: DisplayCurrency = DisplayCurrency.INR // Convert coin balances & bet box to INR/USDT/USD
 )
 
 data class AutoBetConfig(
@@ -178,7 +182,11 @@ data class DiceUiState(
     val showStrategySheet: Boolean = false,
     val showNotificationsSheet: Boolean = false,
     val showStatsPopout: Boolean = false,
-    val balanceHidden: Boolean = false
+    val balanceHidden: Boolean = false,
+    val exchangeRates: ExchangeRates = ExchangeRates(),
+    val isRefreshingRates: Boolean = false,
+    val betFiatText: String = "",
+    val isEditingFiatBet: Boolean = false
 ) {
     val activeBalance: Double
         get() = balances[activeCoin.code] ?: 0.0

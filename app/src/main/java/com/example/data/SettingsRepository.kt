@@ -54,6 +54,7 @@ class SettingsRepository(context: Context) {
             .putBoolean(KEY_NOTIF_STATUS_ICON, settings.notifStatusIconEnabled)
             .putBoolean(KEY_NOTIF_PANEL, settings.notifPanelEnabled)
             .putBoolean(KEY_SHOW_FLAT_BUST_IN, settings.showFlatBustIn)
+            .putString(KEY_DISPLAY_CURRENCY, settings.displayCurrency.name)
             .apply()
     }
 
@@ -110,7 +111,8 @@ class SettingsRepository(context: Context) {
             maxBetEnabled = prefs.getBoolean(KEY_MAX_BET_ENABLED, false),
             notifStatusIconEnabled = prefs.getBoolean(KEY_NOTIF_STATUS_ICON, true),
             notifPanelEnabled = prefs.getBoolean(KEY_NOTIF_PANEL, true),
-            showFlatBustIn = prefs.getBoolean(KEY_SHOW_FLAT_BUST_IN, true)
+            showFlatBustIn = prefs.getBoolean(KEY_SHOW_FLAT_BUST_IN, true),
+            displayCurrency = DisplayCurrency.fromCode(prefs.getString(KEY_DISPLAY_CURRENCY, DisplayCurrency.INR.name))
         )
     }
 
@@ -262,6 +264,14 @@ class SettingsRepository(context: Context) {
 
     fun loadBalanceHidden(): Boolean = prefs.getBoolean(KEY_BALANCE_HIDDEN, false)
 
+    fun saveExchangeRates(rates: ExchangeRates) {
+        if (!rates.hasRates) return
+        prefs.edit().putString(KEY_EXCHANGE_RATES_JSON, rates.toJson()).apply()
+    }
+
+    fun loadExchangeRates(): ExchangeRates =
+        ExchangeRates.fromJson(prefs.getString(KEY_EXCHANGE_RATES_JSON, null))
+
     private companion object {
         const val KEY_BALANCE_HIDDEN = "balance_hidden"
         const val KEY_HOUSE_EDGE = "house_edge"
@@ -294,6 +304,8 @@ class SettingsRepository(context: Context) {
         const val KEY_NOTIF_STATUS_ICON = "notif_status_icon"
         const val KEY_NOTIF_PANEL = "notif_panel"
         const val KEY_SHOW_FLAT_BUST_IN = "show_flat_bust_in"
+        const val KEY_DISPLAY_CURRENCY = "display_currency"
+        const val KEY_EXCHANGE_RATES_JSON = "exchange_rates_json"
         const val KEY_AUTO_NUM_BETS = "auto_num_bets"
         const val KEY_AUTO_ADV_ENABLED = "auto_adv_enabled"
         const val KEY_AUTO_STRATEGY = "auto_strategy"

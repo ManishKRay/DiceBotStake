@@ -40,9 +40,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.DisplayCurrency
+import com.example.data.ExchangeRates
+import com.example.data.formatDisplayAmount
 import com.example.model.CoinInfo
 import com.example.model.SupportedCoins
 import com.example.model.calculateGreyToBust
+import java.util.Locale
 import com.example.ui.theme.InterFontFamily
 import com.example.ui.theme.StakeAmberWarn
 import com.example.ui.theme.StakeBgApp
@@ -72,6 +76,8 @@ fun StakeTopHeader(
     betStepEnabled: Boolean = true,
     showFlatBustIn: Boolean = true,
     winChance: Double = 49.5,
+    displayCurrency: DisplayCurrency = DisplayCurrency.INR,
+    exchangeRates: ExchangeRates = ExchangeRates(),
     onLogoClick: () -> Unit,
     onOpenCoinDropdown: () -> Unit,
     onDismissCoinDropdown: () -> Unit,
@@ -241,8 +247,20 @@ fun StakeTopHeader(
                         CoinBadge(coin = activeCoin, size = 15.dp, preferRectFlag = true)
                     }
                     Spacer(modifier = Modifier.width(5.dp))
+                    val pillConverted = if (
+                        !balanceHidden &&
+                        displayCurrency != DisplayCurrency.OFF &&
+                        !activeCoin.code.equals(displayCurrency.code, ignoreCase = true)
+                    ) {
+                        exchangeRates.convert(balance, activeCoin, displayCurrency)
+                    } else null
+                    val pillText = when {
+                        balanceHidden -> "••••••"
+                        pillConverted != null -> formatDisplayAmount(pillConverted, displayCurrency)
+                        else -> SupportedCoins.formatAmount(balance, activeCoin)
+                    }
                     Text(
-                        text = if (balanceHidden) "••••••" else SupportedCoins.formatAmount(balance, activeCoin),
+                        text = pillText,
                         fontFamily = InterFontFamily,
                         fontWeight = FontWeight.SemiBold,
                         fontSize = 13.5.sp,
@@ -290,6 +308,10 @@ fun StakeTopHeader(
                 SupportedCoins.all.forEachIndexed { idx, coin ->
                     val coinBal = balances[coin.code] ?: 0.0
                     val selected = coin.code == activeCoin.code
+                    val showConversion = displayCurrency != DisplayCurrency.OFF &&
+                        !coin.code.equals(displayCurrency.code, ignoreCase = true)
+                    val unitRate = if (showConversion) exchangeRates.ratePerCoin(coin, displayCurrency) else null
+                    val convertedBal = if (showConversion && unitRate != null) coinBal * unitRate else null
                     DropdownMenuItem(
                         text = {
                             Row(
@@ -313,7 +335,11 @@ fun StakeTopHeader(
                                             maxLines = 1
                                         )
                                         Text(
-                                            text = coin.name,
+                                            text = if (unitRate != null) {
+                                                "${coin.name} • ${formatUnitRateCompact(unitRate, displayCurrency)}"
+                                            } else {
+                                                coin.name
+                                            },
                                             color = StakeTextMuted,
                                             fontFamily = InterFontFamily,
                                             fontSize = 10.sp,
@@ -324,15 +350,29 @@ fun StakeTopHeader(
                                 }
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text(
-                                        text = if (balanceHidden) "••••" else SupportedCoins.formatAmount(coinBal, coin),
-                                        color = if (selected) StakeGreenWin else StakeTextSecondary,
-                                        fontFamily = InterFontFamily,
-                                        fontWeight = FontWeight.SemiBold,
-                                        fontSize = 11.5.sp,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
+                                    Column(horizontalAlignment = Alignment.End) {
+                                        Text(
+                                            text = if (balanceHidden) "••••" else SupportedCoins.formatAmount(coinBal, coin),
+                                            color = if (selected) StakeGreenWin else StakeTextSecondary,
+                                            fontFamily = InterFontFamily,
+                                            fontWeight = FontWeight.SemiBold,
+                                            fontSize = 11.5.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            style = TextStyle(fontFeatureSettings = "tnum")
+                                        )
+                                        if (!balanceHidden && convertedBal != null) {
+                                            Text(
+                                                text = "≈ ${formatDisplayAmount(convertedBal, displayCurrency, includeSymbol = displayCurrency != DisplayCurrency.USDT, includeCode = displayCurrency == DisplayCurrency.USDT)}",
+                                                color = StakeTextMuted,
+                                                fontFamily = InterFontFamily,
+                                                fontSize = 9.5.sp,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                style = TextStyle(fontFeatureSettings = "tnum")
+                                            )
+                                        }
+                                    }
                                     if (selected) {
                                         Spacer(modifier = Modifier.width(4.dp))
                                         Icon(
@@ -459,5 +499,22 @@ fun StakeTopHeader(
                 }
             }
         }
+    }
+}
+
+internal fun formatUnitRateCompact(rate: Double, currency: DisplayCurrency): String {
+    val decimals = when {
+        rate <= 0.0 -> 2
+        rate < 0.001 -> 6
+        rate < 1.0 -> 4
+        rate >= 1000.0 -> 0
+        else -> 2
+    }
+    val num = String.format(Locale.US, "%.${decimals}f", rate)
+    return when (currency) {
+        DisplayCurrency.INR -> "₹$num"
+        DisplayCurrency.USD -> "$$num"
+        DisplayCurrency.USDT -> "$num USDT"
+        DisplayCurrency.OFF -> num
     }
 }

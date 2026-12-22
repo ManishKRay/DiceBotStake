@@ -71,6 +71,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.DisplayCurrency
+import com.example.data.ExchangeRates
+import com.example.data.formatCoinExactWithCode
+import com.example.data.formatDisplayAmount
 import com.example.model.BetMode
 import com.example.model.CoinInfo
 import com.example.model.SupportedCoins
@@ -99,6 +103,11 @@ fun StakeControlsSection(
     isRolling: Boolean,
     betStepFactor: Double,
     betStepEnabled: Boolean = true,
+    displayCurrency: DisplayCurrency = DisplayCurrency.INR,
+    exchangeRates: ExchangeRates = ExchangeRates(),
+    betFiatText: String = "",
+    isEditingFiatBet: Boolean = false,
+    onFiatBetAmountChange: (String) -> Unit = {},
     onPrimaryBetClick: () -> Unit,
     onBetAmountChange: (String) -> Unit,
     onHalveBet: () -> Unit,
@@ -109,6 +118,21 @@ fun StakeControlsSection(
     onOpenStrategy: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val fiatRate = remember(activeCoin, displayCurrency, exchangeRates) {
+        exchangeRates.ratePerCoin(activeCoin, displayCurrency)
+    }
+    val showFiatMode = displayCurrency != DisplayCurrency.OFF &&
+        !activeCoin.code.equals(displayCurrency.code, ignoreCase = true) &&
+        fiatRate != null
+    val displayedBetText = if (showFiatMode) {
+        if (isEditingFiatBet) betFiatText
+        else formatDisplayAmount(betAmount * fiatRate, displayCurrency, includeSymbol = false)
+    } else {
+        betAmountText
+    }
+    val leadingSymbol = if (showFiatMode) displayCurrency.symbol else activeCoin.symbol
+    val trailingBadgeCoin = if (showFiatMode) displayCurrency.badgeCoin() else activeCoin
+
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -194,11 +218,16 @@ fun StakeControlsSection(
                         fontSize = 12.5.sp
                     )
                     Text(
-                        text = SupportedCoins.formatAmount(betAmount, activeCoin),
+                        text = if (showFiatMode) {
+                            formatCoinExactWithCode(betAmount, activeCoin)
+                        } else {
+                            SupportedCoins.formatAmount(betAmount, activeCoin)
+                        },
                         color = StakeTextSecondary,
                         fontFamily = InterFontFamily,
                         fontWeight = FontWeight.Medium,
-                        fontSize = 12.5.sp
+                        fontSize = 12.5.sp,
+                        style = TextStyle(fontFeatureSettings = "tnum")
                     )
                 }
 
@@ -220,7 +249,7 @@ fun StakeControlsSection(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = activeCoin.symbol,
+                            text = leadingSymbol,
                             color = StakeTextMuted,
                             fontFamily = InterFontFamily,
                             fontWeight = FontWeight.Bold,
@@ -228,8 +257,11 @@ fun StakeControlsSection(
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         BasicTextField(
-                            value = betAmountText,
-                            onValueChange = onBetAmountChange,
+                            value = displayedBetText,
+                            onValueChange = { raw ->
+                                if (showFiatMode) onFiatBetAmountChange(raw)
+                                else onBetAmountChange(raw)
+                            },
                             enabled = !isAutoRunning,
                             singleLine = true,
                             textStyle = TextStyle(
@@ -245,7 +277,7 @@ fun StakeControlsSection(
                                 .weight(1f)
                                 .testTag("bet_amount_input")
                         )
-                        CoinBadge(coin = activeCoin, size = 19.dp, preferRectFlag = true)
+                        CoinBadge(coin = trailingBadgeCoin, size = 19.dp, preferRectFlag = true)
                     }
 
                     // Editable step buttons (default ½ | 2×)
@@ -327,11 +359,16 @@ fun StakeControlsSection(
                                     fontSize = 12.5.sp
                                 )
                                 Text(
-                                    text = SupportedCoins.formatAmount(profitOnWin, activeCoin),
+                                    text = if (showFiatMode) {
+                                        formatCoinExactWithCode(profitOnWin, activeCoin)
+                                    } else {
+                                        SupportedCoins.formatAmount(profitOnWin, activeCoin)
+                                    },
                                     color = StakeTextSecondary,
                                     fontFamily = InterFontFamily,
                                     fontWeight = FontWeight.Medium,
-                                    fontSize = 12.5.sp
+                                    fontSize = 12.5.sp,
+                                    style = TextStyle(fontFeatureSettings = "tnum")
                                 )
                             }
                             Row(
@@ -345,14 +382,40 @@ fun StakeControlsSection(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Text(
-                                    text = SupportedCoins.formatAmount(profitOnWin, activeCoin),
-                                    color = StakeTextPrimary,
-                                    fontFamily = InterFontFamily,
-                                    fontWeight = FontWeight.SemiBold,
-                                    fontSize = 14.sp
-                                )
-                                CoinBadge(coin = activeCoin, size = 19.dp, preferRectFlag = true)
+                                if (showFiatMode) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text(
+                                            text = displayCurrency.symbol,
+                                            color = StakeTextMuted,
+                                            fontFamily = InterFontFamily,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 14.5.sp
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            text = formatDisplayAmount(
+                                                profitOnWin * fiatRate,
+                                                displayCurrency,
+                                                includeSymbol = false
+                                            ),
+                                            color = StakeTextPrimary,
+                                            fontFamily = InterFontFamily,
+                                            fontWeight = FontWeight.SemiBold,
+                                            fontSize = 14.sp,
+                                            style = TextStyle(fontFeatureSettings = "tnum")
+                                        )
+                                    }
+                                } else {
+                                    Text(
+                                        text = SupportedCoins.formatAmount(profitOnWin, activeCoin),
+                                        color = StakeTextPrimary,
+                                        fontFamily = InterFontFamily,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 14.sp,
+                                        style = TextStyle(fontFeatureSettings = "tnum")
+                                    )
+                                }
+                                CoinBadge(coin = trailingBadgeCoin, size = 19.dp, preferRectFlag = true)
                             }
                         }
                     } else {
