@@ -863,13 +863,15 @@ class DiceViewModel(application: Application) : AndroidViewModel(application) {
             isPositive = state.sessionProfit >= 0.0,
             wageredText = SupportedCoins.formatAmount(state.sessionWagered, state.activeCoin),
             balanceText = SupportedCoins.formatAmount(state.activeBalance, state.activeCoin),
+            betAmountText = SupportedCoins.formatAmount(state.betAmount, state.activeCoin),
             coinCode = state.activeCoin.code,
             wins = state.sessionWins,
             losses = state.sessionLosses,
             curStreak = state.consecutiveLosses,
             maxStreak = state.maxConsecutiveLosses,
             profitHistory = state.profitHistory,
-            showStatusIcon = state.settings.notifStatusIconEnabled
+            showStatusIcon = state.settings.notifStatusIconEnabled,
+            isAutoRunning = state.isAutoRunning
         )
     }
 
@@ -1082,7 +1084,16 @@ class DiceViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun stopAutoBet() {
+    fun startAutoBetFromNotification() {
+        val state = _uiState.value
+        if (state.isAutoRunning) return
+        if (state.betMode != BetMode.AUTO) {
+            _uiState.update { it.copy(betMode = BetMode.AUTO) }
+        }
+        startAutoBet()
+    }
+
+    fun stopAutoBet(keepNotification: Boolean = _uiState.value.settings.notifPanelEnabled) {
         autoBetJob?.cancel()
         autoBetJob = null
         _uiState.update {
@@ -1091,7 +1102,12 @@ class DiceViewModel(application: Application) : AndroidViewModel(application) {
                 isRolling = false
             )
         }
-        BackgroundBotService.stop(getApplication())
+        val state = _uiState.value
+        if (keepNotification && state.settings.notifPanelEnabled && hasNotificationPermission()) {
+            BackgroundBotService.showPaused(getApplication(), buildBgPayload(state))
+        } else {
+            BackgroundBotService.stop(getApplication())
+        }
     }
 
     private fun computeNextAutoBetAmount(

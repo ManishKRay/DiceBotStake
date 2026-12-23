@@ -126,10 +126,15 @@ fun DiceBotApp(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    // Stop AutoBet immediately when user taps "Stop Autobet" on notification or lock screen
+    // Stop or Start AutoBet immediately when user taps buttons on notification or lock screen
     LaunchedEffect(Unit) {
         BackgroundBotService.stopRequests.collect {
-            viewModel.stopAutoBet()
+            viewModel.stopAutoBet(keepNotification = true)
+        }
+    }
+    LaunchedEffect(Unit) {
+        BackgroundBotService.startRequests.collect {
+            viewModel.startAutoBetFromNotification()
         }
     }
 
@@ -143,18 +148,23 @@ fun DiceBotApp(
     val balText = remember(state.activeBalance, state.activeCoin) {
         SupportedCoins.formatAmount(state.activeBalance, state.activeCoin)
     }
+    val betText = remember(state.betAmount, state.activeCoin) {
+        SupportedCoins.formatAmount(state.betAmount, state.activeCoin)
+    }
     val bgPayload = remember(
         profitText,
         state.sessionProfit,
         wageredText,
         balText,
+        betText,
         state.activeCoin.code,
         state.sessionWins,
         state.sessionLosses,
         state.consecutiveLosses,
         state.maxConsecutiveLosses,
         state.profitHistory,
-        state.settings.notifStatusIconEnabled
+        state.settings.notifStatusIconEnabled,
+        state.isAutoRunning
     ) {
         BackgroundStatsPayload(
             title = "Stake • Live AutoBet",
@@ -162,13 +172,15 @@ fun DiceBotApp(
             isPositive = state.sessionProfit >= 0.0,
             wageredText = wageredText,
             balanceText = balText,
+            betAmountText = betText,
             coinCode = state.activeCoin.code,
             wins = state.sessionWins,
             losses = state.sessionLosses,
             curStreak = state.consecutiveLosses,
             maxStreak = state.maxConsecutiveLosses,
             profitHistory = state.profitHistory,
-            showStatusIcon = state.settings.notifStatusIconEnabled
+            showStatusIcon = state.settings.notifStatusIconEnabled,
+            isAutoRunning = state.isAutoRunning
         )
     }
 

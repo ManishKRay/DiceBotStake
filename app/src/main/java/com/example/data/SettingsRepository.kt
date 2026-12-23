@@ -21,6 +21,7 @@ class SettingsRepository(context: Context) {
 
     private val prefs: SharedPreferences =
         context.getSharedPreferences("stake_dicebot_prefs", Context.MODE_PRIVATE)
+    private val secureTokenStore = SecureTokenStore(context)
 
     fun saveMultiplierSettings(settings: MultiplierSettings) {
         prefs.edit()
@@ -215,10 +216,22 @@ class SettingsRepository(context: Context) {
     fun loadMirrorDomain(): String = prefs.getString(KEY_MIRROR_DOMAIN, "stake.com") ?: "stake.com"
 
     fun saveApiToken(token: String) {
-        prefs.edit().putString(KEY_API_TOKEN, token).apply()
+        secureTokenStore.saveToken(token)
+        // Always ensure no plaintext token remains in regular preferences
+        if (prefs.contains(KEY_API_TOKEN)) {
+            prefs.edit().remove(KEY_API_TOKEN).apply()
+        }
     }
 
-    fun loadApiToken(): String = prefs.getString(KEY_API_TOKEN, "") ?: ""
+    fun loadApiToken(): String {
+        val legacyPlaintext = prefs.getString(KEY_API_TOKEN, null)
+        if (!legacyPlaintext.isNullOrEmpty()) {
+            secureTokenStore.saveToken(legacyPlaintext)
+            prefs.edit().remove(KEY_API_TOKEN).apply()
+            return legacyPlaintext
+        }
+        return secureTokenStore.loadToken()
+    }
 
     fun saveApiUsername(username: String) {
         prefs.edit().putString(KEY_API_USERNAME, username).apply()

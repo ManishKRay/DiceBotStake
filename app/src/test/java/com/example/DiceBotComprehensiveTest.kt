@@ -8,6 +8,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.example.audio.SoundEffectsPlayer
 import com.example.data.DisplayCurrency
 import com.example.data.ExchangeRates
+import com.example.data.SecureTokenStore
 import com.example.data.SettingsRepository
 import com.example.data.StakeApiClient
 import com.example.data.formatCoinExactWithCode
@@ -52,6 +53,7 @@ class DiceBotComprehensiveTest {
             .edit()
             .clear()
             .commit()
+        SecureTokenStore.resetTestFallback()
         repo = SettingsRepository(app)
     }
 
@@ -59,10 +61,10 @@ class DiceBotComprehensiveTest {
     fun `app name and notification icon drawables exist`() {
         assertEquals("Stake", app.getString(R.string.app_name))
         assertNotNull(ContextCompat.getDrawable(app, R.drawable.dicebot_logo))
-        assertNotNull(ContextCompat.getDrawable(app, R.drawable.ic_notif_s_badge))
         assertNotNull(ContextCompat.getDrawable(app, R.drawable.ic_stat_s_logo))
         assertNotNull(ContextCompat.getDrawable(app, R.drawable.ic_stat_transparent))
         assertNotNull(ContextCompat.getDrawable(app, R.drawable.bg_notif_stop_btn))
+        assertNotNull(ContextCompat.getDrawable(app, R.drawable.bg_notif_start_btn))
         assertNotNull(ContextCompat.getDrawable(app, R.drawable.ic_social_github))
         assertNotNull(ContextCompat.getDrawable(app, R.drawable.ic_social_instagram))
         assertNotNull(ContextCompat.getDrawable(app, R.drawable.ic_social_facebook))
@@ -378,6 +380,7 @@ class DiceBotComprehensiveTest {
             isPositive = true,
             wageredText = "120.00",
             balanceText = "512.50",
+            betAmountText = "₹2.50",
             coinCode = "INR",
             wins = 14,
             losses = 9,
@@ -396,6 +399,7 @@ class DiceBotComprehensiveTest {
         assertEquals(R.drawable.ic_stat_s_logo, notifOn.smallIcon.resId)
         assertEquals("Stake • +12.50 INR", notifOn.extras.getString(Notification.EXTRA_TITLE))
         assertTrue(notifOn.extras.getString(Notification.EXTRA_TEXT).orEmpty().contains("14W/9L"))
+        assertTrue(notifOn.extras.getString(Notification.EXTRA_TEXT).orEmpty().contains("Bet ₹2.50"))
         assertNotNull(notifOn.contentView)
         assertNotNull(notifOn.bigContentView)
         assertEquals(1, notifOn.actions?.size)
@@ -410,21 +414,33 @@ class DiceBotComprehensiveTest {
         assertEquals(Notification.VISIBILITY_PUBLIC, notifOff.visibility)
         assertEquals("Stop Autobet", notifOff.actions?.first()?.title?.toString())
 
+        val notifPaused = BackgroundBotService.buildStatsNotification(
+            app,
+            payloadWithIcon.copy(isAutoRunning = false)
+        )
+        assertEquals(Notification.VISIBILITY_PUBLIC, notifPaused.visibility)
+        assertEquals(0, notifPaused.flags and Notification.FLAG_ONGOING_EVENT)
+        assertEquals("Start Autobet", notifPaused.actions?.first()?.title?.toString())
+
         val roundTrip = BackgroundBotService.payloadFromIntent(
             Intent().apply {
                 putExtra(BackgroundBotService.EXTRA_PROFIT_TEXT, "+7.77")
+                putExtra(BackgroundBotService.EXTRA_BET_AMOUNT_TEXT, "₹0.16")
                 putExtra(BackgroundBotService.EXTRA_WINS, 5)
                 putExtra(BackgroundBotService.EXTRA_LOSSES, 3)
                 putExtra(BackgroundBotService.EXTRA_CUR_STREAK, 1)
                 putExtra(BackgroundBotService.EXTRA_MAX_STREAK, 4)
                 putExtra(BackgroundBotService.EXTRA_SHOW_STATUS_ICON, false)
+                putExtra(BackgroundBotService.EXTRA_IS_AUTO_RUNNING, false)
                 putExtra(BackgroundBotService.EXTRA_PROFIT_HISTORY, doubleArrayOf(0.0, 3.0, 7.77))
             }
         )
         assertEquals("+7.77", roundTrip.profitText)
+        assertEquals("₹0.16", roundTrip.betAmountText)
         assertEquals(5, roundTrip.wins)
         assertEquals(4, roundTrip.maxStreak)
         assertFalse(roundTrip.showStatusIcon)
+        assertFalse(roundTrip.isAutoRunning)
         assertEquals(3, roundTrip.profitHistory.size)
     }
 
@@ -579,5 +595,27 @@ class DiceBotComprehensiveTest {
         reloadedVm.doubleBet()
         assertEquals(0.2, reloadedVm.uiState.value.betAmount, 1e-6)
         assertFalse(reloadedVm.uiState.value.isEditingFiatBet)
+    }
+
+    @Test
+    fun testApiTokenNotStoredInPlaintextAndMigratesLegacy() {
+        val regularPrefs = app.getSharedPreferences("stake_dicebot_prefs", Application.MODE_PRIVATE)
+        val authPrefs = app.getSharedPreferences(SecureTokenStore.AUTH_PREFS_NAME, Application.MODE_PRIVATE)
+
+        // Saving a token never stores plaintext in regular preferences
+        repo.saveApiToken("super-secret-token-xyz")
+        assertFalse(regularPrefs.contains("api_token"))
+        assertFalse(regularPrefs.all.values.any { it.toString().contains("super-secret-token-xyz") })
+        assertFalse(authPrefs.all.values.any { it.toString().contains("super-secret-token-xyz") })
+        assertEquals("super-secret-token-xyz", repo.loadApiToken())
+
+        // Legacy plaintext token gets migrated out of regular preferences immediately on load
+        SecureTokenStore.resetTestFallback()
+        regularPrefs.edit().putString("api_token", "legacy-token-999").commit()
+        assertTrue(regularPrefs.contains("api_token"))
+        val migrated = repo.loadApiToken()
+        assertEquals("legacy-token-999", migrated)
+        assertFalse(regularPrefs.contains("api_token"))
+        assertEquals("legacy-token-999", repo.loadApiToken())
     }
 }

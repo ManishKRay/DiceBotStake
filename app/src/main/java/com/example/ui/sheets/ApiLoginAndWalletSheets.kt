@@ -29,7 +29,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -57,6 +60,8 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -94,6 +99,7 @@ fun ApiLoginBottomSheet(
     val uriHandler = LocalUriHandler.current
     var mirrorText by remember { mutableStateOf(apiConfig.mirrorDomain) }
     var tokenText by remember { mutableStateOf(apiConfig.apiToken) }
+    var tokenVisible by remember { mutableStateOf(false) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -212,18 +218,56 @@ fun ApiLoginBottomSheet(
                     .padding(horizontal = 9.dp, vertical = 7.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                Text(
-                    text = "API Token (x-access-token)",
-                    color = StakeTextSecondary,
-                    fontFamily = InterFontFamily,
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 10.5.sp
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "API Token (x-access-token)",
+                        color = StakeTextSecondary,
+                        fontFamily = InterFontFamily,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 10.5.sp
+                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Lock,
+                            contentDescription = "Protected on device",
+                            tint = StakeGreenWin,
+                            modifier = Modifier.size(11.dp)
+                        )
+                        Text(
+                            text = "Encrypted",
+                            color = StakeGreenWin,
+                            fontFamily = InterFontFamily,
+                            fontWeight = FontWeight.Medium,
+                            fontSize = 10.sp
+                        )
+                    }
+                }
                 CompactLoginInput(
                     value = tokenText,
                     onValueChange = { tokenText = it },
-                    placeholder = "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx",
-                    keyboardType = KeyboardType.Text,
+                    placeholder = "Enter protected API token",
+                    keyboardType = if (tokenVisible) KeyboardType.Text else KeyboardType.Password,
+                    visualTransformation = if (tokenVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                    trailingContent = {
+                        IconButton(
+                            onClick = { tokenVisible = !tokenVisible },
+                            modifier = Modifier.testTag("api_token_visibility_toggle")
+                        ) {
+                            Icon(
+                                imageVector = if (tokenVisible) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                                contentDescription = if (tokenVisible) "Hide API token" else "Show API token",
+                                tint = StakeTextSecondary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    },
                     modifier = Modifier.testTag("api_token_input")
                 )
             }
@@ -366,42 +410,56 @@ private fun CompactLoginInput(
     onValueChange: (String) -> Unit,
     placeholder: String,
     keyboardType: KeyboardType,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    visualTransformation: VisualTransformation = VisualTransformation.None,
+    trailingContent: (@Composable () -> Unit)? = null
 ) {
-    Box(
+    Row(
         modifier = modifier
             .fillMaxWidth()
-            .height(36.dp)
+            .height(if (trailingContent != null) 48.dp else 36.dp)
             .clip(RoundedCornerShape(6.dp))
             .background(StakeCardElevated)
             .border(1.dp, StakeBorder, RoundedCornerShape(6.dp))
-            .padding(horizontal = 9.dp),
-        contentAlignment = Alignment.CenterStart
+            .padding(start = 9.dp, end = if (trailingContent != null) 0.dp else 9.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        if (value.isEmpty()) {
-            Text(
-                text = placeholder,
-                color = StakeTextMuted,
-                fontFamily = InterFontFamily,
-                fontSize = 11.5.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+        Box(
+            modifier = Modifier.weight(1f),
+            contentAlignment = Alignment.CenterStart
+        ) {
+            if (value.isEmpty()) {
+                Text(
+                    text = placeholder,
+                    color = StakeTextMuted,
+                    fontFamily = InterFontFamily,
+                    fontSize = 11.5.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            BasicTextField(
+                value = value,
+                onValueChange = onValueChange,
+                singleLine = true,
+                textStyle = TextStyle(
+                    color = StakeTextPrimary,
+                    fontFamily = InterFontFamily,
+                    fontWeight = FontWeight.Medium,
+                    fontSize = 12.sp
+                ),
+                cursorBrush = SolidColor(StakeTextPrimary),
+                visualTransformation = visualTransformation,
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = keyboardType,
+                    autoCorrectEnabled = false
+                ),
+                modifier = Modifier.fillMaxWidth()
             )
         }
-        BasicTextField(
-            value = value,
-            onValueChange = onValueChange,
-            singleLine = true,
-            textStyle = TextStyle(
-                color = StakeTextPrimary,
-                fontFamily = InterFontFamily,
-                fontWeight = FontWeight.Medium,
-                fontSize = 12.sp
-            ),
-            cursorBrush = SolidColor(StakeTextPrimary),
-            keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
-            modifier = Modifier.fillMaxWidth()
-        )
+        if (trailingContent != null) {
+            trailingContent()
+        }
     }
 }
 
