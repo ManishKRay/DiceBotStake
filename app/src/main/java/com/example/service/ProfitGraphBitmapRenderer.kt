@@ -71,6 +71,45 @@ data class ProfitGraphPalette(
  */
 object ProfitGraphBitmapRenderer {
 
+    /**
+     * Downsamples an arbitrarily long profit series while preserving the starting point,
+     * the exact latest point, and every bucket's min/max peak & dip so the full session
+     * history from roll 0 until reset stays visible in one continuous graph.
+     */
+    fun downsampleSeries(values: List<Double>, maxPoints: Int = 240): List<Double> {
+        if (values.size <= maxPoints || maxPoints < 4) return values
+        val out = ArrayList<Double>(maxPoints + 2)
+        out.add(values.first())
+        val middleCount = values.size - 2
+        val buckets = ((maxPoints - 2) / 2).coerceAtLeast(1)
+        val bucketSize = middleCount.toDouble() / buckets.toDouble()
+        for (b in 0 until buckets) {
+            val start = 1 + (b * bucketSize).toInt().coerceAtMost(values.size - 2)
+            val endExclusive = if (b == buckets - 1) {
+                values.size - 1
+            } else {
+                (1 + ((b + 1) * bucketSize).toInt()).coerceIn(start + 1, values.size - 1)
+            }
+            var minIdx = start
+            var maxIdx = start
+            for (i in start until endExclusive) {
+                if (values[i] < values[minIdx]) minIdx = i
+                if (values[i] > values[maxIdx]) maxIdx = i
+            }
+            if (minIdx == maxIdx) {
+                out.add(values[minIdx])
+            } else if (minIdx < maxIdx) {
+                out.add(values[minIdx])
+                out.add(values[maxIdx])
+            } else {
+                out.add(values[maxIdx])
+                out.add(values[minIdx])
+            }
+        }
+        out.add(values.last())
+        return out
+    }
+
     fun render(
         values: List<Double>,
         profitText: String = "",
@@ -148,7 +187,8 @@ object ProfitGraphBitmapRenderer {
         val plotBottom = chartBottom - 14f
         val plotH = (plotBottom - plotTop).coerceAtLeast(10f)
 
-        val series = if (values.isEmpty()) listOf(0.0) else values
+        val rawSeries = if (values.isEmpty()) listOf(0.0) else values
+        val series = downsampleSeries(rawSeries, maxPoints = 240)
         if (series.size <= 1 || series.all { it == 0.0 }) {
             val idlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = palette.idleLineColor

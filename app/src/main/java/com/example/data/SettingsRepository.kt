@@ -57,6 +57,10 @@ class SettingsRepository(context: Context) {
             .putBoolean(KEY_SHOW_FLAT_BUST_IN, settings.showFlatBustIn)
             .putString(KEY_DISPLAY_CURRENCY, settings.displayCurrency.name)
             .putBoolean(KEY_SMALL_WINDOW_ON_BACK, settings.smallWindowOnBack)
+            .putBoolean(KEY_FLOATING_RESET_STATS, settings.floatingResetStatsEnabled)
+            .putBoolean(KEY_FLOATING_ICON_WL, settings.floatingIconShowWL)
+            .putBoolean(KEY_FLOATING_ICON_BET_PROFIT, settings.floatingIconShowBetProfit)
+            .putBoolean(KEY_FLOATING_ICON_BALANCE, settings.floatingIconShowBalance)
             .apply()
     }
 
@@ -115,7 +119,11 @@ class SettingsRepository(context: Context) {
             notifPanelEnabled = prefs.getBoolean(KEY_NOTIF_PANEL, true),
             showFlatBustIn = prefs.getBoolean(KEY_SHOW_FLAT_BUST_IN, true),
             displayCurrency = DisplayCurrency.fromCode(prefs.getString(KEY_DISPLAY_CURRENCY, DisplayCurrency.INR.name)),
-            smallWindowOnBack = prefs.getBoolean(KEY_SMALL_WINDOW_ON_BACK, false)
+            smallWindowOnBack = prefs.getBoolean(KEY_SMALL_WINDOW_ON_BACK, false),
+            floatingResetStatsEnabled = prefs.getBoolean(KEY_FLOATING_RESET_STATS, true),
+            floatingIconShowWL = prefs.getBoolean(KEY_FLOATING_ICON_WL, true),
+            floatingIconShowBetProfit = prefs.getBoolean(KEY_FLOATING_ICON_BET_PROFIT, true),
+            floatingIconShowBalance = prefs.getBoolean(KEY_FLOATING_ICON_BALANCE, true)
         )
     }
 
@@ -321,6 +329,10 @@ class SettingsRepository(context: Context) {
         const val KEY_SHOW_FLAT_BUST_IN = "show_flat_bust_in"
         const val KEY_DISPLAY_CURRENCY = "display_currency"
         const val KEY_SMALL_WINDOW_ON_BACK = "small_window_on_back"
+        const val KEY_FLOATING_RESET_STATS = "floating_reset_stats"
+        const val KEY_FLOATING_ICON_WL = "floating_icon_wl"
+        const val KEY_FLOATING_ICON_BET_PROFIT = "floating_icon_bet_profit"
+        const val KEY_FLOATING_ICON_BALANCE = "floating_icon_balance"
         const val KEY_EXCHANGE_RATES_JSON = "exchange_rates_json"
         const val KEY_AUTO_NUM_BETS = "auto_num_bets"
         const val KEY_AUTO_ADV_ENABLED = "auto_adv_enabled"

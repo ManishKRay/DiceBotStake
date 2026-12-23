@@ -4,7 +4,7 @@
     android:layout_width="wrap_content"
     android:layout_height="wrap_content"
     android:background="@drawable/bg_floating_window"
-    android:contentDescription="Stake Floating Logo with W/L — Tap to Open"
+    android:contentDescription="Stake Floating Logo — Tap to Open"
     android:elevation="12dp"
     android:gravity="center_horizontal"
     android:orientation="vertical"
@@ -13,44 +13,63 @@
     android:paddingEnd="6dp"
     android:paddingBottom="5dp">
 
+    <!-- Clean circular Stake S logo; ring turns Blue when running, Grey when stopped -->
     <FrameLayout
+        android:id="@+id/mini_logo_ring"
         android:layout_width="42dp"
-        android:layout_height="42dp">
+        android:layout_height="42dp"
+        android:background="@drawable/bg_floating_logo_bubble"
+        android:padding="3dp">
 
-        <FrameLayout
-            android:layout_width="38dp"
-            android:layout_height="38dp"
+        <ImageView
+            android:id="@+id/mini_logo_image"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
             android:layout_gravity="center"
-            android:background="@drawable/bg_floating_logo_bubble">
-
-            <ImageView
-                android:id="@+id/mini_logo_image"
-                android:layout_width="27dp"
-                android:layout_height="27dp"
-                android:layout_gravity="center"
-                android:contentDescription="Stake Logo"
-                android:scaleType="fitCenter"
-                android:src="@drawable/dicebot_logo" />
-        </FrameLayout>
-
-        <View
-            android:id="@+id/mini_logo_status_dot"
-            android:layout_width="10dp"
-            android:layout_height="10dp"
-            android:layout_gravity="top|end"
-            android:layout_marginTop="1dp"
-            android:layout_marginEnd="1dp"
-            android:background="@drawable/bg_floating_status_dot" />
+            android:contentDescription="Stake Logo"
+            android:scaleType="centerCrop"
+            android:src="@drawable/dicebot_logo" />
     </FrameLayout>
 
-    <TextView
-        android:id="@+id/mini_logo_wl_text"
+    <!-- Toggleable compact stat readouts (W/L, Bet/Profit, Balance) -->
+    <LinearLayout
+        android:id="@+id/mini_logo_stats_container"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:layout_marginTop="2dp"
-        android:maxLines="1"
-        android:text="0W/0L"
-        android:textColor="#FFFFFFFF"
-        android:textSize="9.5sp"
-        android:textStyle="bold" />
+        android:layout_marginTop="3dp"
+        android:gravity="center_horizontal"
+        android:orientation="vertical">
+
+        <TextView
+            android:id="@+id/mini_logo_wl_text"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:maxLines="1"
+            android:text="0W/0L"
+            android:textColor="#FFFFFFFF"
+            android:textSize="9sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/mini_logo_bet_profit_text"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="1dp"
+            android:maxLines="1"
+            android:text="0.00 | +0.00"
+            android:textColor="#FFFFFFFF"
+            android:textSize="8.5sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/mini_logo_balance_text"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="1dp"
+            android:maxLines="1"
+            android:text="0.00 INR"
+            android:textColor="#FFB1BAD3"
+            android:textSize="8.5sp"
+            android:textStyle="bold" />
+    </LinearLayout>
 </LinearLayout>

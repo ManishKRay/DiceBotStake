@@ -133,14 +133,28 @@ fun DiceBotApp(
     var hasOverlayPerm by remember { mutableStateOf(FloatingWindowService.canDrawOverlay(context)) }
     val lifecycleOwner = LocalLifecycleOwner.current
 
-    fun openOverlayPermissionScreen() {
+    fun openAppInfoSettings() {
         onSkipNextUserLeave()
         runCatching {
             val intent = Intent(
+                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.parse("package:${context.packageName}")
+            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            context.startActivity(intent)
+        }
+    }
+
+    fun openOverlayPermissionScreen() {
+        onSkipNextUserLeave()
+        val opened = runCatching {
+            val intent = Intent(
                 Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
                 Uri.parse("package:${context.packageName}")
-            )
+            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             context.startActivity(intent)
+        }.isSuccess
+        if (!opened) {
+            openAppInfoSettings()
         }
     }
 
@@ -519,6 +533,7 @@ fun DiceBotApp(
             onUpdateBetStepEnabled = viewModel::updateBetStepEnabled,
             hasOverlayPermission = hasOverlayPerm,
             onRequestOverlayPermission = ::openOverlayPermissionScreen,
+            onOpenAppInfoSettings = ::openAppInfoSettings,
             onApplySettings = viewModel::updateSettings,
             onDismiss = viewModel::closeSettingsSheet
         )

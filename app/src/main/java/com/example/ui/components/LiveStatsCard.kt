@@ -42,6 +42,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.model.CoinInfo
 import com.example.model.SupportedCoins
+import com.example.service.ProfitGraphBitmapRenderer
 import com.example.ui.theme.InterFontFamily
 import com.example.ui.theme.StakeBgDeep
 import com.example.ui.theme.StakeCardElevated
@@ -318,14 +319,15 @@ fun ProfitAreaChart(
             return@Canvas
         }
 
-        val minVal = (values.minOrNull() ?: 0.0).coerceAtMost(0.0)
-        val maxVal = (values.maxOrNull() ?: 0.0).coerceAtLeast(0.0)
+        val series = ProfitGraphBitmapRenderer.downsampleSeries(values, maxPoints = 240)
+        val minVal = (series.minOrNull() ?: 0.0).coerceAtMost(0.0)
+        val maxVal = (series.maxOrNull() ?: 0.0).coerceAtLeast(0.0)
         val span = (maxVal - minVal).takeIf { it > 0.0 } ?: 1.0
 
         val topPad = 6.dp.toPx()
         val bottomPad = 4.dp.toPx()
         val plotH = (h - topPad - bottomPad).coerceAtLeast(4f)
-        val stepX = w / (values.size - 1).coerceAtLeast(1)
+        val stepX = w / (series.size - 1).coerceAtLeast(1)
 
         fun yFor(v: Double): Float {
             val normalized = ((v - minVal) / span).toFloat()
@@ -337,7 +339,7 @@ fun ProfitAreaChart(
         val linePath = Path()
         val fillPath = Path()
 
-        values.forEachIndexed { i, v ->
+        series.forEachIndexed { i, v ->
             val x = i * stepX
             val y = yFor(v)
             if (i == 0) {
@@ -346,7 +348,7 @@ fun ProfitAreaChart(
                 fillPath.lineTo(x, y)
             } else {
                 val prevX = (i - 1) * stepX
-                val prevY = yFor(values[i - 1])
+                val prevY = yFor(series[i - 1])
                 val midX = (prevX + x) / 2f
                 linePath.cubicTo(midX, prevY, midX, y, x, y)
                 fillPath.cubicTo(midX, prevY, midX, y, x, y)

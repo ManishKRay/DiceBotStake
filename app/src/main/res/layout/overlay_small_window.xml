@@ -37,11 +37,24 @@
             android:layout_height="24dp"
             android:layout_marginStart="5dp"
             android:background="@drawable/bg_floating_pill"
-            android:contentDescription="Minimize to Stake Logo with W/L"
+            android:contentDescription="Minimize to Stake Logo"
             android:gravity="center"
             android:text="−"
             android:textColor="#FFFFFFFF"
             android:textSize="15sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/floating_btn_reset_stats"
+            android:layout_width="28dp"
+            android:layout_height="24dp"
+            android:layout_marginStart="5dp"
+            android:background="@drawable/bg_floating_pill"
+            android:contentDescription="Reset Stats"
+            android:gravity="center"
+            android:text="↻"
+            android:textColor="#FFB1BAD3"
+            android:textSize="13.5sp"
             android:textStyle="bold" />
 
         <View
@@ -303,10 +316,11 @@
             android:id="@+id/floating_btn_manual_bet"
             android:layout_width="0dp"
             android:layout_height="match_parent"
-            android:layout_marginEnd="5dp"
-            android:layout_weight="0.88"
+            android:layout_marginEnd="6dp"
+            android:layout_weight="1"
             android:background="@drawable/bg_floating_step_btn"
             android:gravity="center"
+            android:maxLines="1"
             android:text="Bet"
             android:textColor="#FFFFFFFF"
             android:textSize="12sp"
@@ -316,10 +330,11 @@
             android:id="@+id/floating_btn_primary"
             android:layout_width="0dp"
             android:layout_height="match_parent"
-            android:layout_weight="1.35"
+            android:layout_weight="1"
             android:background="@drawable/bg_floating_primary_btn"
             android:gravity="center"
-            android:text="▶  Start Auto"
+            android:maxLines="1"
+            android:text="Start Auto"
             android:textColor="#FFFFFFFF"
             android:textSize="12sp"
             android:textStyle="bold" />
@@ -421,34 +436,30 @@
             android:textStyle="bold" />
     </LinearLayout>
 
-    <!-- Bottom corner resize handles only (no extra drag bar hint text) -->
+    <!-- Invisible bottom corner resize touch zones (no arrow graphics) -->
     <LinearLayout
         android:layout_width="match_parent"
-        android:layout_height="20dp"
+        android:layout_height="18dp"
         android:gravity="center_vertical"
         android:orientation="horizontal">
 
-        <ImageView
+        <View
             android:id="@+id/floating_resize_left"
             android:layout_width="34dp"
             android:layout_height="match_parent"
-            android:contentDescription="Resize Window Left"
-            android:padding="2dp"
-            android:scaleType="fitStart"
-            android:src="@drawable/ic_resize_corner_left" />
+            android:background="@android:color/transparent"
+            android:contentDescription="Resize Window Left" />
 
         <View
             android:layout_width="0dp"
             android:layout_height="1dp"
             android:layout_weight="1" />
 
-        <ImageView
+        <View
             android:id="@+id/floating_resize_right"
             android:layout_width="34dp"
             android:layout_height="match_parent"
-            android:contentDescription="Resize Window Right"
-            android:padding="2dp"
-            android:scaleType="fitEnd"
-            android:src="@drawable/ic_resize_corner_right" />
+            android:background="@android:color/transparent"
+            android:contentDescription="Resize Window Right" />
     </LinearLayout>
 </com.example.service.DraggableOverlayRoot>

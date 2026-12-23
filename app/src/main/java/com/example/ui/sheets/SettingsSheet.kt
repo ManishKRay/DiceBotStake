@@ -103,6 +103,7 @@ fun SettingsBottomSheet(
     onUpdateBetStepEnabled: (Boolean) -> Unit = {},
     hasOverlayPermission: Boolean = true,
     onRequestOverlayPermission: () -> Unit = {},
+    onOpenAppInfoSettings: () -> Unit = {},
     onApplySettings: (MultiplierSettings) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -679,6 +680,42 @@ fun SettingsBottomSheet(
                     fontFamily = InterFontFamily,
                     fontSize = 10.5.sp
                 )
+                ToggleRow(
+                    label = "Reset Stats Button in Floating",
+                    checked = settings.floatingResetStatsEnabled,
+                    modifier = Modifier.testTag("settings_floating_reset_toggle")
+                ) { checked ->
+                    patch { it.copy(floatingResetStatsEnabled = checked) }
+                }
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = "Floating Icon Info",
+                    color = StakeTextSecondary,
+                    fontFamily = InterFontFamily,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 11.5.sp
+                )
+                ToggleRow(
+                    label = "Show W/L",
+                    checked = settings.floatingIconShowWL,
+                    modifier = Modifier.testTag("settings_icon_wl_toggle")
+                ) { checked ->
+                    patch { it.copy(floatingIconShowWL = checked) }
+                }
+                ToggleRow(
+                    label = "Show Bet / Profit",
+                    checked = settings.floatingIconShowBetProfit,
+                    modifier = Modifier.testTag("settings_icon_bet_profit_toggle")
+                ) { checked ->
+                    patch { it.copy(floatingIconShowBetProfit = checked) }
+                }
+                ToggleRow(
+                    label = "Show Balance",
+                    checked = settings.floatingIconShowBalance,
+                    modifier = Modifier.testTag("settings_icon_balance_toggle")
+                ) { checked ->
+                    patch { it.copy(floatingIconShowBalance = checked) }
+                }
                 Spacer(modifier = Modifier.height(6.dp))
                 Row(
                     modifier = Modifier
@@ -707,6 +744,37 @@ fun SettingsBottomSheet(
                         fontWeight = FontWeight.Bold,
                         fontSize = 11.5.sp
                     )
+                }
+                if (!hasOverlayPermission) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(StakeCardElevated)
+                            .border(1.dp, StakeBorder, RoundedCornerShape(8.dp))
+                            .clickable(onClick = onOpenAppInfoSettings)
+                            .padding(horizontal = 10.dp, vertical = 8.dp)
+                            .testTag("settings_restricted_help_row"),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Blocked as \"Restricted setting\"? Tap App Info → ⋮ → Allow restricted settings.",
+                            color = StakeTextMuted,
+                            fontFamily = InterFontFamily,
+                            fontSize = 10.5.sp,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "App Info",
+                            color = StakeBluePrimary,
+                            fontFamily = InterFontFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 11.sp
+                        )
+                    }
                 }
             }
         }

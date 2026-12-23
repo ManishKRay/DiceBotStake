@@ -472,31 +472,18 @@ fun StakeTopHeader(
                 }
             }
 
-            Box(contentAlignment = Alignment.Center) {
-                IconButton(
-                    onClick = onProfileClick,
-                    modifier = Modifier
-                        .fillMaxHeight()
-                        .testTag("api_login_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Person,
-                        contentDescription = "API Login",
-                        tint = StakeTextPrimary,
-                        modifier = Modifier.size(21.dp)
-                    )
-                }
-                if (isLiveConnected) {
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(top = 11.dp, end = 10.dp)
-                            .size(8.dp)
-                            .clip(CircleShape)
-                            .background(StakeGreenWin)
-                            .border(1.dp, StakeBgApp, CircleShape)
-                    )
-                }
+            IconButton(
+                onClick = onProfileClick,
+                modifier = Modifier
+                    .fillMaxHeight()
+                    .testTag("api_login_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Person,
+                    contentDescription = "API Login",
+                    tint = StakeTextPrimary,
+                    modifier = Modifier.size(21.dp)
+                )
             }
         }
     }

@@ -459,7 +459,10 @@ class BackgroundBotService : Service() {
             putExtra(EXTRA_LOSSES, payload.losses)
             putExtra(EXTRA_CUR_STREAK, payload.curStreak)
             putExtra(EXTRA_MAX_STREAK, payload.maxStreak)
-            putExtra(EXTRA_PROFIT_HISTORY, payload.profitHistory.toDoubleArray())
+            putExtra(
+                EXTRA_PROFIT_HISTORY,
+                ProfitGraphBitmapRenderer.downsampleSeries(payload.profitHistory, maxPoints = 240).toDoubleArray()
+            )
             putExtra(EXTRA_SHOW_STATUS_ICON, payload.showStatusIcon)
             putExtra(EXTRA_IS_AUTO_RUNNING, payload.isAutoRunning)
             return this

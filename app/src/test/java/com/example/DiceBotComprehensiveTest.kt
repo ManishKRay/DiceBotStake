@@ -282,7 +282,11 @@ class DiceBotComprehensiveTest {
             notifStatusIconEnabled = false,
             notifPanelEnabled = false,
             showFlatBustIn = false,
-            smallWindowOnBack = true
+            smallWindowOnBack = true,
+            floatingResetStatsEnabled = false,
+            floatingIconShowWL = false,
+            floatingIconShowBetProfit = false,
+            floatingIconShowBalance = false
         )
         repo.saveMultiplierSettings(customSettings)
 
@@ -338,6 +342,10 @@ class DiceBotComprehensiveTest {
         assertFalse(loadedSettings.notifPanelEnabled)
         assertFalse(loadedSettings.showFlatBustIn)
         assertTrue(loadedSettings.smallWindowOnBack)
+        assertFalse(loadedSettings.floatingResetStatsEnabled)
+        assertFalse(loadedSettings.floatingIconShowWL)
+        assertFalse(loadedSettings.floatingIconShowBetProfit)
+        assertFalse(loadedSettings.floatingIconShowBalance)
 
         val loadedAuto = repo.loadAutoBetConfig()
         assertEquals(250, loadedAuto.numberOfBets)
@@ -418,6 +426,23 @@ class DiceBotComprehensiveTest {
             palette = ProfitGraphPalette.dark()
         )
         assertEquals(0, android.graphics.Color.alpha(darkBmp.getPixel(0, 0)))
+
+        // Full-session downsampling keeps start (0.0), deepest trough, highest peak, and exact end point
+        val longSeries = MutableList(1500) { idx ->
+            when (idx) {
+                0 -> 0.0
+                200 -> -18.5
+                900 -> 24.75
+                1499 -> 4.90
+                else -> (idx * 0.003)
+            }
+        }
+        val sampled = ProfitGraphBitmapRenderer.downsampleSeries(longSeries, maxPoints = 240)
+        assertTrue(sampled.size <= 240)
+        assertEquals(0.0, sampled.first(), 0.0001)
+        assertEquals(4.90, sampled.last(), 0.0001)
+        assertEquals(-18.5, sampled.minOrNull() ?: 0.0, 0.0001)
+        assertEquals(24.75, sampled.maxOrNull() ?: 0.0, 0.0001)
     }
 
     @Test
@@ -516,9 +541,15 @@ class DiceBotComprehensiveTest {
         vm.doubleBet()
         assertEquals(0.04, vm.uiState.value.betAmount, 0.0001)
 
-        // Halve
+        // Halve cleanly all the way down to zero (and stay at zero instead of jumping back up)
         vm.halveBet()
         assertEquals(0.02, vm.uiState.value.betAmount, 0.0001)
+        vm.halveBet()
+        assertEquals(0.01, vm.uiState.value.betAmount, 0.0001)
+        vm.halveBet()
+        assertEquals(0.0, vm.uiState.value.betAmount, 0.0001)
+        vm.halveBet()
+        assertEquals(0.0, vm.uiState.value.betAmount, 0.0001)
 
         // Quick multiplier updates live multiplier & win chance
         vm.applyQuickMultiplier(4.0)
@@ -678,20 +709,34 @@ class DiceBotComprehensiveTest {
         val expanded = inflater.inflate(R.layout.overlay_small_window, null)
         assertTrue(expanded is DraggableOverlayRoot)
         assertNotNull(expanded.findViewById(R.id.floating_top_bar))
+        assertNotNull(expanded.findViewById(R.id.floating_btn_reset_stats))
         assertNotNull(expanded.findViewById(R.id.floating_bust_badge))
         assertNotNull(expanded.findViewById(R.id.floating_flat_bust_badge))
         assertNotNull(expanded.findViewById(R.id.floating_bet_box))
         assertNotNull(expanded.findViewById(R.id.floating_bet_edit_input))
         assertNotNull(expanded.findViewById(R.id.floating_bet_edit_done))
-        assertNotNull(expanded.findViewById(R.id.floating_btn_manual_bet))
-        assertNotNull(expanded.findViewById(R.id.floating_btn_primary))
-        assertNotNull(expanded.findViewById(R.id.floating_resize_left))
-        assertNotNull(expanded.findViewById(R.id.floating_resize_right))
+        val manualBtn = expanded.findViewById<android.view.View>(R.id.floating_btn_manual_bet)
+        val autoBtn = expanded.findViewById<android.view.View>(R.id.floating_btn_primary)
+        assertNotNull(manualBtn)
+        assertNotNull(autoBtn)
+        val manualLp = manualBtn.layoutParams as android.widget.LinearLayout.LayoutParams
+        val autoLp = autoBtn.layoutParams as android.widget.LinearLayout.LayoutParams
+        assertEquals(manualLp.weight, autoLp.weight, 0.001f)
+
+        val resizeLeft = expanded.findViewById<android.view.View>(R.id.floating_resize_left)
+        val resizeRight = expanded.findViewById<android.view.View>(R.id.floating_resize_right)
+        assertNotNull(resizeLeft)
+        assertNotNull(resizeRight)
+        // Invisible touch zones without arrow ImageView graphics
+        assertFalse(resizeLeft is android.widget.ImageView)
+        assertFalse(resizeRight is android.widget.ImageView)
 
         val logoBubble = inflater.inflate(R.layout.overlay_mini_pill, null)
+        assertNotNull(logoBubble.findViewById(R.id.mini_logo_ring))
         assertNotNull(logoBubble.findViewById(R.id.mini_logo_image))
-        assertNotNull(logoBubble.findViewById(R.id.mini_logo_status_dot))
         assertNotNull(logoBubble.findViewById(R.id.mini_logo_wl_text))
+        assertNotNull(logoBubble.findViewById(R.id.mini_logo_bet_profit_text))
+        assertNotNull(logoBubble.findViewById(R.id.mini_logo_balance_text))
 
         // Width clamping protects against shrinking below minimum or exceeding screen width
         assertEquals(400, FloatingWindowService.clampWindowWidth(200, 400, 900))

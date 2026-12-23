@@ -6,18 +6,23 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color
+import android.graphics.Outline
 import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.IBinder
 import android.provider.Settings
+import android.text.SpannableStringBuilder
+import android.text.Spanned
+import android.text.style.ForegroundColorSpan
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
+import android.view.ViewOutlineProvider
 import android.view.WindowManager
 import android.view.animation.DecelerateInterpolator
 import android.view.inputmethod.EditorInfo
@@ -48,6 +53,7 @@ data class FloatingRollBadge(
 
 data class FloatingWindowState(
     val balanceText: String = "0.00 INR",
+    val compactBalanceText: String = "0.00 INR",
     val betAmountText: String = "0.00",
     val betAmountEditableText: String = "0.00",
     val betStepLabel: String = "2×",
@@ -67,12 +73,17 @@ data class FloatingWindowState(
     val profitHistory: List<Double> = listOf(0.0),
     val isAutoRunning: Boolean = false,
     val isRolling: Boolean = false,
-    val isAutoMode: Boolean = true
+    val isAutoMode: Boolean = true,
+    val showResetStatsButton: Boolean = true,
+    val iconShowWL: Boolean = true,
+    val iconShowBetProfit: Boolean = true,
+    val iconShowBalance: Boolean = true
 )
 
 sealed interface FloatingWindowAction {
     data object ManualBetClick : FloatingWindowAction
     data object ToggleAutoClick : FloatingWindowAction
+    data object ResetStatsClick : FloatingWindowAction
     data object HalveBet : FloatingWindowAction
     data object DoubleBet : FloatingWindowAction
     data class SetBetAmount(val rawText: String) : FloatingWindowAction
@@ -199,6 +210,7 @@ class FloatingWindowService : Service() {
             WindowManager.LayoutParams.WRAP_CONTENT,
             overlayWindowType(),
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_SECURE or
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
                 WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
             PixelFormat.TRANSLUCENT
@@ -229,6 +241,9 @@ class FloatingWindowService : Service() {
             exitBetEditMode(applyValue = false)
             val dockRight = (params.x + params.width / 2f) >= (screenWidth() / 2f)
             switchToLogoBubble(dockOnRight = dockRight, targetY = params.y)
+        }
+        root.findViewById<View>(R.id.floating_btn_reset_stats)?.setOnClickListener {
+            _actions.tryEmit(FloatingWindowAction.ResetStatsClick)
         }
         root.findViewById<View>(R.id.floating_btn_close)?.setOnClickListener {
             exitBetEditMode(applyValue = false)
@@ -338,7 +353,13 @@ class FloatingWindowService : Service() {
         expandedView = root
         expandedParams = params
         applyProportionalSizing(root, widthPx, graphExtraPx)
-        runCatching { wm.addView(root, params) }
+        val attached = runCatching { wm.addView(root, params) }.isSuccess
+        if (!attached) {
+            expandedView = null
+            expandedParams = null
+            stopSelf()
+            return
+        }
         bindState(_windowState.value)
     }
 
@@ -568,15 +589,23 @@ class FloatingWindowService : Service() {
         val edgeInset = (4f * d).toInt()
 
         val view = LayoutInflater.from(this).inflate(R.layout.overlay_mini_pill, null)
-        // Update W/L first so measured width matches text accurately
-        view.findViewById<TextView>(R.id.mini_logo_wl_text)?.text =
-            "${_windowState.value.wins}W/${_windowState.value.losses}L"
+        // Clip the Stake S logo cleanly into a circle with zero square corners
+        view.findViewById<ImageView>(R.id.mini_logo_image)?.apply {
+            outlineProvider = object : ViewOutlineProvider() {
+                override fun getOutline(v: View, outline: Outline) {
+                    outline.setOval(0, 0, v.width, v.height)
+                }
+            }
+            clipToOutline = true
+        }
+        // Populate visible stat lines BEFORE measuring so width/height match enabled info accurately
+        bindLogoBubble(view, _windowState.value)
         view.measure(
             View.MeasureSpec.makeMeasureSpec(screenWidth(), View.MeasureSpec.AT_MOST),
             View.MeasureSpec.makeMeasureSpec(screenHeight(), View.MeasureSpec.AT_MOST)
         )
-        val estW = view.measuredWidth.coerceAtLeast((54f * d).toInt())
-        val estH = view.measuredHeight.coerceAtLeast((64f * d).toInt())
+        val estW = view.measuredWidth.coerceAtLeast((48f * d).toInt())
+        val estH = view.measuredHeight.coerceAtLeast((48f * d).toInt())
         val startX = if (dockOnRight) (screenWidth() - estW - edgeInset).coerceAtLeast(0) else edgeInset
         val safeY = targetY.coerceIn((36f * d).toInt(), (screenHeight() - estH - (48f * d).toInt()).coerceAtLeast(36))
 
@@ -585,6 +614,7 @@ class FloatingWindowService : Service() {
             WindowManager.LayoutParams.WRAP_CONTENT,
             overlayWindowType(),
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_SECURE or
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT
         ).apply {
@@ -656,7 +686,13 @@ class FloatingWindowService : Service() {
 
         logoBubbleView = view
         logoParams = params
-        runCatching { wm.addView(view, params) }
+        val attached = runCatching { wm.addView(view, params) }.isSuccess
+        if (!attached) {
+            logoBubbleView = null
+            logoParams = null
+            stopSelf()
+            return
+        }
         bindState(_windowState.value)
     }
 
@@ -703,22 +739,103 @@ class FloatingWindowService : Service() {
         return rect.contains(rawX.toInt(), rawY.toInt())
     }
 
+    private fun bindLogoBubble(bubble: View, state: FloatingWindowState) {
+        val d = density()
+        val runningColor = Color.parseColor("#1475E1")
+        val stoppedColor = Color.parseColor("#6B7A88")
+        val profitColor = if (state.isPositive) Color.parseColor("#00E701") else Color.parseColor("#FF4B6B")
+        val isActive = state.isAutoRunning || state.isRolling
+
+        // Circular Stake logo border: Blue when running, Grey when stopped (no separate green dot)
+        val ringView = bubble.findViewById<View>(R.id.mini_logo_ring)
+        val ringDrawable = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(Color.parseColor("#FF0E1821"))
+            setStroke((2.5f * d).toInt().coerceAtLeast(2), if (isActive) runningColor else stoppedColor)
+        }
+        ringView?.background = ringDrawable
+
+        val wlView = bubble.findViewById<TextView>(R.id.mini_logo_wl_text)
+        val betProfitView = bubble.findViewById<TextView>(R.id.mini_logo_bet_profit_text)
+        val balView = bubble.findViewById<TextView>(R.id.mini_logo_balance_text)
+        val statsContainer = bubble.findViewById<View>(R.id.mini_logo_stats_container)
+
+        wlView?.apply {
+            visibility = if (state.iconShowWL) View.VISIBLE else View.GONE
+            if (state.iconShowWL) {
+                text = "${state.wins}W/${state.losses}L"
+            }
+        }
+        betProfitView?.apply {
+            visibility = if (state.iconShowBetProfit) View.VISIBLE else View.GONE
+            if (state.iconShowBetProfit) {
+                val betPart = state.betAmountText
+                val sep = " | "
+                val profitPart = state.profitText
+                val ssb = SpannableStringBuilder(betPart + sep + profitPart)
+                ssb.setSpan(
+                    ForegroundColorSpan(Color.WHITE),
+                    0,
+                    betPart.length,
+                    Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+                )
+                ssb.setSpan(
+                    ForegroundColorSpan(Color.parseColor("#8196A8")),
+                    betPart.length,
+                    betPart.length + sep.length,
+                    Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+                )
+                ssb.setSpan(
+                    ForegroundColorSpan(profitColor),
+                    betPart.length + sep.length,
+                    ssb.length,
+                    Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+                )
+                text = ssb
+            }
+        }
+        balView?.apply {
+            visibility = if (state.iconShowBalance) View.VISIBLE else View.GONE
+            if (state.iconShowBalance) {
+                text = state.compactBalanceText
+            }
+        }
+
+        val anyVisible = state.iconShowWL || state.iconShowBetProfit || state.iconShowBalance
+        statsContainer?.visibility = if (anyVisible) View.VISIBLE else View.GONE
+        if (anyVisible) {
+            bubble.setBackgroundResource(R.drawable.bg_floating_window)
+            val padH = (6f * d).toInt()
+            val padV = (5f * d).toInt()
+            bubble.setPadding(padH, padV, padH, padV)
+        } else {
+            bubble.background = null
+            bubble.setPadding(0, 0, 0, 0)
+        }
+    }
+
     private fun bindState(state: FloatingWindowState) {
         val profitColor = if (state.isPositive) Color.parseColor("#00E701") else Color.parseColor("#FF4B6B")
-        val mutedColor = Color.parseColor("#8196A8")
         val winBgColor = Color.parseColor("#00E701")
         val lossBgColor = Color.parseColor("#2F4553")
 
         logoBubbleView?.let { bubble ->
-            val dotView = bubble.findViewById<View>(R.id.mini_logo_status_dot)
-            val dotColor = if (state.isAutoRunning) profitColor else mutedColor
-            val dotDrawable = GradientDrawable().apply {
-                shape = GradientDrawable.OVAL
-                setColor(dotColor)
-                setStroke((1.5f * density()).toInt().coerceAtLeast(1), Color.parseColor("#1A2C38"))
+            bindLogoBubble(bubble, state)
+            logoParams?.let { lp ->
+                val dockRight = prefs.getBoolean(KEY_DOCK_RIGHT, true)
+                if (dockRight) {
+                    bubble.measure(
+                        View.MeasureSpec.makeMeasureSpec(screenWidth(), View.MeasureSpec.AT_MOST),
+                        View.MeasureSpec.makeMeasureSpec(screenHeight(), View.MeasureSpec.AT_MOST)
+                    )
+                    val edgeInset = (4f * density()).toInt()
+                    val targetX = (screenWidth() - bubble.measuredWidth - edgeInset).coerceAtLeast(0)
+                    if (lp.x != targetX) {
+                        lp.x = targetX
+                        runCatching { windowManager?.updateViewLayout(bubble, lp) }
+                    }
+                }
             }
-            dotView?.background = dotDrawable
-            bubble.findViewById<TextView>(R.id.mini_logo_wl_text)?.text = "${state.wins}W/${state.losses}L"
         }
 
         expandedView?.let { view ->
@@ -792,7 +909,11 @@ class FloatingWindowService : Service() {
             view.findViewById<TextView>(R.id.floating_wins_text)?.text = "Wins ${state.wins}"
             view.findViewById<TextView>(R.id.floating_losses_text)?.text = "Losses ${state.losses}"
 
-            // Dedicated Manual Bet button + Start/Stop Auto button
+            // Optional Reset Stats button in top bar
+            view.findViewById<View>(R.id.floating_btn_reset_stats)?.visibility =
+                if (state.showResetStatsButton) View.VISIBLE else View.GONE
+
+            // Equal-size Manual Bet button + Start/Stop Auto button
             view.findViewById<TextView>(R.id.floating_btn_manual_bet)?.apply {
                 val enabled = !state.isAutoRunning && !state.isRolling
                 isEnabled = enabled
@@ -801,10 +922,10 @@ class FloatingWindowService : Service() {
             }
             view.findViewById<TextView>(R.id.floating_btn_primary)?.apply {
                 if (state.isAutoRunning) {
-                    text = "■  Stop Auto"
+                    text = "Stop Auto"
                     setBackgroundResource(R.drawable.bg_notif_stop_btn)
                 } else {
-                    text = "▶  Start Auto"
+                    text = "Start Auto"
                     setBackgroundResource(R.drawable.bg_floating_primary_btn)
                 }
             }

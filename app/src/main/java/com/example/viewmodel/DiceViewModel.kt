@@ -82,6 +82,7 @@ class DiceViewModel(application: Application) : AndroidViewModel(application) {
                 when (action) {
                     FloatingWindowAction.ManualBetClick -> triggerManualBet()
                     FloatingWindowAction.ToggleAutoClick -> toggleAutoBet()
+                    FloatingWindowAction.ResetStatsClick -> resetStats()
                     FloatingWindowAction.HalveBet -> halveBet()
                     FloatingWindowAction.DoubleBet -> doubleBet()
                     is FloatingWindowAction.SetBetAmount -> {
@@ -201,8 +202,14 @@ class DiceViewModel(application: Application) : AndroidViewModel(application) {
                 isWin = r.isWin
             )
         }
+        val compactBalText = when {
+            state.balanceHidden -> "••••"
+            convertedBal != null -> com.example.data.formatDisplayAmount(convertedBal, targetCurrency)
+            else -> SupportedCoins.formatAmount(state.activeBalance, coin)
+        }
         return FloatingWindowState(
             balanceText = balText,
+            compactBalanceText = compactBalText,
             betAmountText = betLabel,
             betAmountEditableText = betEditable,
             betStepLabel = formatStepButtonLabel(state.settings.betStepFactor),
@@ -222,7 +229,11 @@ class DiceViewModel(application: Application) : AndroidViewModel(application) {
             profitHistory = state.profitHistory,
             isAutoRunning = state.isAutoRunning,
             isRolling = state.isRolling,
-            isAutoMode = state.betMode == BetMode.AUTO
+            isAutoMode = state.betMode == BetMode.AUTO,
+            showResetStatsButton = state.settings.floatingResetStatsEnabled,
+            iconShowWL = state.settings.floatingIconShowWL,
+            iconShowBetProfit = state.settings.floatingIconShowBetProfit,
+            iconShowBalance = state.settings.floatingIconShowBalance
         )
     }
 
@@ -767,11 +778,10 @@ class DiceViewModel(application: Application) : AndroidViewModel(application) {
         val coin = state.activeCoin
         val exactCrypto = useExactCryptoForState(state)
         if (state.betAmount <= 0.0) {
-            val unit = if (exactCrypto) 0.00000001 else SupportedCoins.minUnit(coin)
             _uiState.update {
                 it.copy(
-                    betAmount = unit,
-                    betAmountText = formatBetExact(unit, coin, exactCrypto),
+                    betAmount = 0.0,
+                    betAmountText = formatBetExact(0.0, coin, exactCrypto),
                     isEditingFiatBet = false,
                     betFiatText = ""
                 )
@@ -779,13 +789,18 @@ class DiceViewModel(application: Application) : AndroidViewModel(application) {
             persistDiceState()
             return
         }
+        val unit = if (exactCrypto) 0.00000001 else SupportedCoins.minUnit(coin)
         val factor = state.settings.betStepFactor.coerceAtLeast(1.01)
         val next = (state.betAmount / factor).coerceAtLeast(0.0)
-        val rounded = roundForBetStep(next, coin, exactCrypto)
+        var rounded = roundForBetStep(next, coin, exactCrypto)
+        if (rounded >= state.betAmount) {
+            rounded = if (next < unit) 0.0 else roundForBetStep((state.betAmount - unit).coerceAtLeast(0.0), coin, exactCrypto)
+        }
+        val finalAmount = rounded.coerceAtLeast(0.0)
         _uiState.update {
             it.copy(
-                betAmount = rounded,
-                betAmountText = formatBetExact(rounded, coin, exactCrypto),
+                betAmount = finalAmount,
+                betAmountText = formatBetExact(finalAmount, coin, exactCrypto),
                 isEditingFiatBet = false,
                 betFiatText = ""
             )
@@ -1437,7 +1452,12 @@ class DiceViewModel(application: Application) : AndroidViewModel(application) {
             }
             val updatedHistory = (current.recentRolls + rollResult).takeLast(50)
             val newSessionProfit = current.sessionProfit + rollResult.profit
-            val newProfitSeries = (current.profitHistory + newSessionProfit).takeLast(60)
+            val appendedSeries = current.profitHistory + newSessionProfit
+            val newProfitSeries = if (appendedSeries.size > 20_000) {
+                com.example.service.ProfitGraphBitmapRenderer.downsampleSeries(appendedSeries, maxPoints = 10_000)
+            } else {
+                appendedSeries
+            }
             val nextStreak = if (rollResult.isWin) 0 else current.consecutiveLosses + 1
             val nextMaxStreak = maxOf(current.maxConsecutiveLosses, nextStreak)
 
