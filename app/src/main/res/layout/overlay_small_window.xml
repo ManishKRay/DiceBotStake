@@ -1,76 +1,70 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<com.example.service.DraggableOverlayRoot xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/floating_root"
-    android:layout_width="276dp"
+    android:layout_width="284dp"
     android:layout_height="wrap_content"
     android:background="@drawable/bg_floating_window"
     android:elevation="12dp"
     android:orientation="vertical"
     android:paddingStart="9dp"
-    android:paddingTop="6dp"
+    android:paddingTop="7dp"
     android:paddingEnd="9dp"
-    android:paddingBottom="9dp">
+    android:paddingBottom="2dp">
 
-    <!-- Top draggable window bar (Expand, Minimize, Handle, Close) -->
+    <!-- Compact top action row (no drag bar needed — drag anywhere on window) -->
     <LinearLayout
-        android:id="@+id/floating_drag_bar"
+        android:id="@+id/floating_top_bar"
         android:layout_width="match_parent"
-        android:layout_height="28dp"
+        android:layout_height="26dp"
         android:gravity="center_vertical"
         android:orientation="horizontal">
 
         <TextView
             android:id="@+id/floating_btn_expand"
             android:layout_width="28dp"
-            android:layout_height="26dp"
+            android:layout_height="24dp"
             android:background="@drawable/bg_floating_pill"
             android:contentDescription="Open Full App"
             android:gravity="center"
             android:text="↗"
             android:textColor="#FFFFFFFF"
-            android:textSize="13sp"
+            android:textSize="12.5sp"
             android:textStyle="bold" />
 
         <TextView
             android:id="@+id/floating_btn_minimize"
             android:layout_width="28dp"
-            android:layout_height="26dp"
+            android:layout_height="24dp"
             android:layout_marginStart="5dp"
             android:background="@drawable/bg_floating_pill"
-            android:contentDescription="Minimize Window"
+            android:contentDescription="Minimize to Stake Logo with W/L"
             android:gravity="center"
             android:text="−"
             android:textColor="#FFFFFFFF"
             android:textSize="15sp"
             android:textStyle="bold" />
 
-        <LinearLayout
+        <View
             android:layout_width="0dp"
-            android:layout_height="match_parent"
-            android:layout_weight="1"
-            android:gravity="center">
-
-            <TextView
-                android:layout_width="38dp"
-                android:layout_height="4dp"
-                android:background="#66FFFFFF" />
-        </LinearLayout>
+            android:layout_height="1dp"
+            android:layout_weight="1" />
 
         <TextView
             android:id="@+id/floating_btn_close"
             android:layout_width="28dp"
-            android:layout_height="26dp"
+            android:layout_height="24dp"
             android:background="@drawable/bg_floating_pill"
             android:contentDescription="Close Small Window"
             android:gravity="center"
             android:text="×"
             android:textColor="#FFB1BAD3"
-            android:textSize="16sp"
+            android:textSize="15.5sp"
             android:textStyle="bold" />
     </LinearLayout>
 
-    <!-- Mini top header: CUR/MAX | Balance | BUST/FLAT -->
+    <!-- Mini top header: CUR/MAX | Balance | BUST | FLAT -->
     <LinearLayout
+        android:id="@+id/floating_header_row"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="5dp"
@@ -83,43 +77,68 @@
             android:layout_height="30dp"
             android:background="@drawable/bg_floating_pill"
             android:gravity="center"
-            android:paddingStart="7dp"
-            android:paddingEnd="7dp"
-            android:text="0 / 0"
+            android:paddingStart="6dp"
+            android:paddingEnd="6dp"
+            android:text="0/0"
             android:textColor="#FFFFFFFF"
-            android:textSize="10.5sp"
+            android:textSize="10sp"
             android:textStyle="bold" />
 
         <TextView
             android:id="@+id/floating_balance_text"
             android:layout_width="0dp"
             android:layout_height="30dp"
-            android:layout_marginStart="5dp"
-            android:layout_marginEnd="5dp"
+            android:layout_marginStart="4dp"
+            android:layout_marginEnd="4dp"
             android:layout_weight="1"
             android:background="@drawable/bg_floating_pill"
             android:ellipsize="end"
             android:gravity="center"
             android:maxLines="1"
-            android:paddingStart="6dp"
-            android:paddingEnd="6dp"
+            android:paddingStart="5dp"
+            android:paddingEnd="5dp"
             android:text="0.00 INR"
             android:textColor="#FFFFFFFF"
-            android:textSize="11.5sp"
+            android:textSize="11sp"
             android:textStyle="bold" />
 
-        <TextView
-            android:id="@+id/floating_bust_badge"
+        <LinearLayout
+            android:id="@+id/floating_bust_group"
             android:layout_width="wrap_content"
             android:layout_height="30dp"
             android:background="@drawable/bg_floating_pill"
-            android:gravity="center"
-            android:paddingStart="7dp"
-            android:paddingEnd="7dp"
-            android:text="B 0"
-            android:textColor="#FF00E701"
-            android:textSize="10.5sp"
-            android:textStyle="bold" />
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingStart="6dp"
+            android:paddingEnd="6dp">
+
+            <TextView
+                android:id="@+id/floating_bust_badge"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:maxLines="1"
+                android:text="B 0"
+                android:textColor="#FF00E701"
+                android:textSize="10sp"
+                android:textStyle="bold" />
+
+            <View
+                android:layout_width="1dp"
+                android:layout_height="14dp"
+                android:layout_marginStart="5dp"
+                android:layout_marginEnd="5dp"
+                android:background="#FF2F4553" />
+
+            <TextView
+                android:id="@+id/floating_flat_bust_badge"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:maxLines="1"
+                android:text="F 0"
+                android:textColor="#FF00E701"
+                android:textSize="10sp"
+                android:textStyle="bold" />
+        </LinearLayout>
     </LinearLayout>
 
     <!-- Last 5 roll result pills -->
@@ -205,7 +224,7 @@
     <ImageView
         android:id="@+id/floating_graph"
         android:layout_width="match_parent"
-        android:layout_height="66dp"
+        android:layout_height="64dp"
         android:layout_marginTop="5dp"
         android:contentDescription="Mini live profit graph"
         android:scaleType="fitXY" />
@@ -271,46 +290,115 @@
         </LinearLayout>
     </LinearLayout>
 
-    <!-- Primary Bet / Start Autobet / Stop Autobet button -->
-    <TextView
-        android:id="@+id/floating_btn_primary"
+    <!-- Dual action row: Manual Bet button + Start/Stop Autobet button -->
+    <LinearLayout
+        android:id="@+id/floating_actions_row"
         android:layout_width="match_parent"
         android:layout_height="38dp"
         android:layout_marginTop="6dp"
-        android:background="@drawable/bg_floating_primary_btn"
-        android:gravity="center"
-        android:text="Start Autobet"
-        android:textColor="#FFFFFFFF"
-        android:textSize="12.5sp"
-        android:textStyle="bold" />
-
-    <!-- Bet Amount readout + ½ / 2× controls -->
-    <LinearLayout
-        android:layout_width="match_parent"
-        android:layout_height="32dp"
-        android:layout_marginTop="5dp"
         android:gravity="center_vertical"
         android:orientation="horizontal">
 
         <TextView
-            android:id="@+id/floating_bet_amount_text"
+            android:id="@+id/floating_btn_manual_bet"
             android:layout_width="0dp"
             android:layout_height="match_parent"
-            android:layout_weight="1"
-            android:background="@drawable/bg_floating_pill"
-            android:ellipsize="end"
-            android:gravity="center_vertical"
-            android:maxLines="1"
-            android:paddingStart="8dp"
-            android:paddingEnd="8dp"
-            android:text="Bet 0.00"
+            android:layout_marginEnd="5dp"
+            android:layout_weight="0.88"
+            android:background="@drawable/bg_floating_step_btn"
+            android:gravity="center"
+            android:text="Bet"
             android:textColor="#FFFFFFFF"
-            android:textSize="11sp"
+            android:textSize="12sp"
             android:textStyle="bold" />
 
         <TextView
+            android:id="@+id/floating_btn_primary"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1.35"
+            android:background="@drawable/bg_floating_primary_btn"
+            android:gravity="center"
+            android:text="▶  Start Auto"
+            android:textColor="#FFFFFFFF"
+            android:textSize="12sp"
+            android:textStyle="bold" />
+    </LinearLayout>
+
+    <!-- Bet Amount readout (tap to edit inline!) + ½ / 2× controls -->
+    <LinearLayout
+        android:id="@+id/floating_bet_row"
+        android:layout_width="match_parent"
+        android:layout_height="34dp"
+        android:layout_marginTop="5dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <FrameLayout
+            android:id="@+id/floating_bet_box"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:background="@drawable/bg_floating_pill">
+
+            <TextView
+                android:id="@+id/floating_bet_amount_text"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:ellipsize="end"
+                android:gravity="center_vertical"
+                android:maxLines="1"
+                android:paddingStart="8dp"
+                android:paddingEnd="8dp"
+                android:text="Bet 0.00"
+                android:textColor="#FFFFFFFF"
+                android:textSize="11sp"
+                android:textStyle="bold" />
+
+            <LinearLayout
+                android:id="@+id/floating_bet_edit_container"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingStart="6dp"
+                android:paddingEnd="3dp"
+                android:visibility="gone">
+
+                <EditText
+                    android:id="@+id/floating_bet_edit_input"
+                    android:layout_width="0dp"
+                    android:layout_height="match_parent"
+                    android:layout_weight="1"
+                    android:background="@android:color/transparent"
+                    android:hint="0.00"
+                    android:imeOptions="actionDone"
+                    android:inputType="numberDecimal"
+                    android:maxLines="1"
+                    android:padding="0dp"
+                    android:singleLine="true"
+                    android:textColor="#FFFFFFFF"
+                    android:textColorHint="#88B1BAD3"
+                    android:textSize="11.5sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/floating_bet_edit_done"
+                    android:layout_width="28dp"
+                    android:layout_height="26dp"
+                    android:background="@drawable/bg_floating_primary_btn"
+                    android:contentDescription="Apply Bet Amount"
+                    android:gravity="center"
+                    android:text="✓"
+                    android:textColor="#FFFFFFFF"
+                    android:textSize="12sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+        </FrameLayout>
+
+        <TextView
             android:id="@+id/floating_btn_halve"
-            android:layout_width="40dp"
+            android:layout_width="38dp"
             android:layout_height="match_parent"
             android:layout_marginStart="4dp"
             android:background="@drawable/bg_floating_step_btn"
@@ -322,7 +410,7 @@
 
         <TextView
             android:id="@+id/floating_btn_double"
-            android:layout_width="46dp"
+            android:layout_width="44dp"
             android:layout_height="match_parent"
             android:layout_marginStart="4dp"
             android:background="@drawable/bg_floating_step_btn"
@@ -332,4 +420,35 @@
             android:textSize="11.5sp"
             android:textStyle="bold" />
     </LinearLayout>
-</LinearLayout>
+
+    <!-- Bottom corner resize handles only (no extra drag bar hint text) -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="20dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <ImageView
+            android:id="@+id/floating_resize_left"
+            android:layout_width="34dp"
+            android:layout_height="match_parent"
+            android:contentDescription="Resize Window Left"
+            android:padding="2dp"
+            android:scaleType="fitStart"
+            android:src="@drawable/ic_resize_corner_left" />
+
+        <View
+            android:layout_width="0dp"
+            android:layout_height="1dp"
+            android:layout_weight="1" />
+
+        <ImageView
+            android:id="@+id/floating_resize_right"
+            android:layout_width="34dp"
+            android:layout_height="match_parent"
+            android:contentDescription="Resize Window Right"
+            android:padding="2dp"
+            android:scaleType="fitEnd"
+            android:src="@drawable/ic_resize_corner_right" />
+    </LinearLayout>
+</com.example.service.DraggableOverlayRoot>

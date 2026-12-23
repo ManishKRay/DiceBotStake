@@ -27,6 +27,9 @@ import com.example.model.formatMultCompact
 import com.example.model.formatRiskPercent
 import com.example.service.BackgroundBotService
 import com.example.service.BackgroundStatsPayload
+import com.example.service.DockSide
+import com.example.service.DraggableOverlayRoot
+import com.example.service.FloatingWindowService
 import com.example.service.ProfitGraphBitmapRenderer
 import com.example.service.ProfitGraphPalette
 import com.example.viewmodel.DiceViewModel
@@ -70,6 +73,10 @@ class DiceBotComprehensiveTest {
         assertNotNull(ContextCompat.getDrawable(app, R.drawable.bg_floating_pill))
         assertNotNull(ContextCompat.getDrawable(app, R.drawable.bg_floating_step_btn))
         assertNotNull(ContextCompat.getDrawable(app, R.drawable.bg_floating_primary_btn))
+        assertNotNull(ContextCompat.getDrawable(app, R.drawable.bg_floating_logo_bubble))
+        assertNotNull(ContextCompat.getDrawable(app, R.drawable.bg_floating_status_dot))
+        assertNotNull(ContextCompat.getDrawable(app, R.drawable.ic_resize_corner_left))
+        assertNotNull(ContextCompat.getDrawable(app, R.drawable.ic_resize_corner_right))
         assertNotNull(ContextCompat.getDrawable(app, R.drawable.ic_social_github))
         assertNotNull(ContextCompat.getDrawable(app, R.drawable.ic_social_instagram))
         assertNotNull(ContextCompat.getDrawable(app, R.drawable.ic_social_facebook))
@@ -581,6 +588,9 @@ class DiceBotComprehensiveTest {
         val floatingState = restored.currentFloatingWindowState()
         assertEquals("0 / 0", "${floatingState.curStreak} / ${floatingState.maxStreak}")
         assertEquals("2×", floatingState.betStepLabel)
+        assertTrue(floatingState.flatBustLabel.startsWith("F "))
+        assertEquals("0.00000000", floatingState.betAmountEditableText)
+        assertFalse(floatingState.isRolling)
     }
 
     @Test
@@ -660,5 +670,80 @@ class DiceBotComprehensiveTest {
         assertEquals("legacy-token-999", migrated)
         assertFalse(regularPrefs.contains("api_token"))
         assertEquals("legacy-token-999", repo.loadApiToken())
+    }
+
+    @Test
+    fun testFloatingWindowDockEdgeResizeAndLayouts() {
+        val inflater = android.view.LayoutInflater.from(app)
+        val expanded = inflater.inflate(R.layout.overlay_small_window, null)
+        assertTrue(expanded is DraggableOverlayRoot)
+        assertNotNull(expanded.findViewById(R.id.floating_top_bar))
+        assertNotNull(expanded.findViewById(R.id.floating_bust_badge))
+        assertNotNull(expanded.findViewById(R.id.floating_flat_bust_badge))
+        assertNotNull(expanded.findViewById(R.id.floating_bet_box))
+        assertNotNull(expanded.findViewById(R.id.floating_bet_edit_input))
+        assertNotNull(expanded.findViewById(R.id.floating_bet_edit_done))
+        assertNotNull(expanded.findViewById(R.id.floating_btn_manual_bet))
+        assertNotNull(expanded.findViewById(R.id.floating_btn_primary))
+        assertNotNull(expanded.findViewById(R.id.floating_resize_left))
+        assertNotNull(expanded.findViewById(R.id.floating_resize_right))
+
+        val logoBubble = inflater.inflate(R.layout.overlay_mini_pill, null)
+        assertNotNull(logoBubble.findViewById(R.id.mini_logo_image))
+        assertNotNull(logoBubble.findViewById(R.id.mini_logo_status_dot))
+        assertNotNull(logoBubble.findViewById(R.id.mini_logo_wl_text))
+
+        // Width clamping protects against shrinking below minimum or exceeding screen width
+        assertEquals(400, FloatingWindowService.clampWindowWidth(200, 400, 900))
+        assertEquals(900, FloatingWindowService.clampWindowWidth(1200, 400, 900))
+        assertEquals(650, FloatingWindowService.clampWindowWidth(650, 400, 900))
+
+        // Edge-swipe detection docks cleanly on left/right edges or strong flicks, never in center
+        val screenW = 1080
+        val winW = 700
+        assertEquals(
+            DockSide.NONE,
+            FloatingWindowService.detectDockEdge(
+                windowX = 190,
+                windowWidth = winW,
+                screenWidth = screenW,
+                fingerRawX = 540f,
+                velocityX = 0f,
+                density = 2.5f
+            )
+        )
+        assertEquals(
+            DockSide.LEFT,
+            FloatingWindowService.detectDockEdge(
+                windowX = -90,
+                windowWidth = winW,
+                screenWidth = screenW,
+                fingerRawX = 140f,
+                velocityX = 0f,
+                density = 2.5f
+            )
+        )
+        assertEquals(
+            DockSide.RIGHT,
+            FloatingWindowService.detectDockEdge(
+                windowX = 480,
+                windowWidth = winW,
+                screenWidth = screenW,
+                fingerRawX = 950f,
+                velocityX = 0f,
+                density = 2.5f
+            )
+        )
+        assertEquals(
+            DockSide.RIGHT,
+            FloatingWindowService.detectDockEdge(
+                windowX = 350,
+                windowWidth = winW,
+                screenWidth = screenW,
+                fingerRawX = 800f,
+                velocityX = 3000f,
+                density = 2.5f
+            )
+        )
     }
 }

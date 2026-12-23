@@ -80,9 +80,22 @@ class DiceViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             FloatingWindowService.actions.collect { action ->
                 when (action) {
-                    FloatingWindowAction.PrimaryBetClick -> onPrimaryBetButtonClicked()
+                    FloatingWindowAction.ManualBetClick -> triggerManualBet()
+                    FloatingWindowAction.ToggleAutoClick -> toggleAutoBet()
                     FloatingWindowAction.HalveBet -> halveBet()
                     FloatingWindowAction.DoubleBet -> doubleBet()
+                    is FloatingWindowAction.SetBetAmount -> {
+                        val st = _uiState.value
+                        val targetCurrency = st.settings.displayCurrency
+                        val usingFiat = targetCurrency != DisplayCurrency.OFF &&
+                            !st.activeCoin.code.equals(targetCurrency.code, ignoreCase = true) &&
+                            st.exchangeRates.ratePerCoin(st.activeCoin, targetCurrency) != null
+                        if (usingFiat) {
+                            onFiatBetAmountChanged(action.rawText)
+                        } else {
+                            onBetAmountChanged(action.rawText)
+                        }
+                    }
                 }
             }
         }
@@ -92,6 +105,26 @@ class DiceViewModel(application: Application) : AndroidViewModel(application) {
                     FloatingWindowService.updateState(buildFloatingWindowState(st))
                 }
             }
+        }
+    }
+
+    fun triggerManualBet() {
+        val state = _uiState.value
+        if (!state.isRolling && !state.isAutoRunning) {
+            viewModelScope.launch { executeSingleRoll() }
+        }
+    }
+
+    fun toggleAutoBet() {
+        val state = _uiState.value
+        if (state.isAutoRunning) {
+            stopAutoBet()
+        } else {
+            if (state.betMode != BetMode.AUTO) {
+                _uiState.update { it.copy(betMode = BetMode.AUTO) }
+                persistDiceState()
+            }
+            startAutoBet()
         }
     }
 
@@ -128,13 +161,21 @@ class DiceViewModel(application: Application) : AndroidViewModel(application) {
         } else {
             SupportedCoins.formatAmount(state.sessionWagered, coin)
         }
-        val betVal = if (showConverted) {
-            state.exchangeRates.convert(state.betAmount, coin, targetCurrency)
+        val betRate = if (
+            targetCurrency != DisplayCurrency.OFF &&
+            !coin.code.equals(targetCurrency.code, ignoreCase = true)
+        ) {
+            state.exchangeRates.ratePerCoin(coin, targetCurrency)
         } else null
-        val betLabel = if (betVal != null) {
-            com.example.data.formatDisplayAmount(betVal, targetCurrency)
+        val betLabel = if (betRate != null) {
+            com.example.data.formatDisplayAmount(state.betAmount * betRate, targetCurrency)
         } else {
             SupportedCoins.formatAmount(state.betAmount, coin)
+        }
+        val betEditable = if (betRate != null) {
+            com.example.data.formatDisplayAmount(state.betAmount * betRate, targetCurrency, includeSymbol = false)
+        } else {
+            state.betAmountText
         }
         val bust = calculateGreyToBust(
             balance = state.activeBalance,
@@ -144,7 +185,16 @@ class DiceViewModel(application: Application) : AndroidViewModel(application) {
             winChancePercent = state.winChance,
             useMultiple = state.settings.betStepEnabled
         )
+        val flatBust = calculateGreyToBust(
+            balance = state.activeBalance,
+            currentBet = state.betAmount,
+            stepFactor = 1.01,
+            coin = coin,
+            winChancePercent = state.winChance,
+            useMultiple = false
+        )
         val bustShort = if (bust.capped) "B 500+" else "B ${bust.greyCount}"
+        val flatShort = if (flatBust.capped) "F 500+" else "F ${flatBust.greyCount}"
         val rollBadges = state.recentRolls.takeLast(5).map { r ->
             FloatingRollBadge(
                 text = String.format(Locale.US, "%.1f", r.roll),
@@ -154,6 +204,7 @@ class DiceViewModel(application: Application) : AndroidViewModel(application) {
         return FloatingWindowState(
             balanceText = balText,
             betAmountText = betLabel,
+            betAmountEditableText = betEditable,
             betStepLabel = formatStepButtonLabel(state.settings.betStepFactor),
             betStepEnabled = state.settings.betStepEnabled,
             profitText = profitLabel,
@@ -165,9 +216,12 @@ class DiceViewModel(application: Application) : AndroidViewModel(application) {
             maxStreak = state.maxConsecutiveLosses,
             bustLabel = bustShort,
             bustAlert = bust.greyCount <= 3,
+            flatBustLabel = flatShort,
+            flatBustAlert = flatBust.greyCount <= 3,
             recentRolls = rollBadges,
             profitHistory = state.profitHistory,
             isAutoRunning = state.isAutoRunning,
+            isRolling = state.isRolling,
             isAutoMode = state.betMode == BetMode.AUTO
         )
     }

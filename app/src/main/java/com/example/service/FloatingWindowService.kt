@@ -1,20 +1,28 @@
 package com.example.service
 
+import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color
 import android.graphics.PixelFormat
+import android.graphics.Rect
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.IBinder
 import android.provider.Settings
+import android.util.TypedValue
 import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.WindowManager
+import android.view.animation.DecelerateInterpolator
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
+import android.widget.EditText
 import android.widget.ImageView
 import android.widget.TextView
 import com.example.MainActivity
@@ -30,7 +38,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
-import kotlin.math.abs
+import kotlin.math.hypot
+import kotlin.math.roundToInt
 
 data class FloatingRollBadge(
     val text: String,
@@ -40,6 +49,7 @@ data class FloatingRollBadge(
 data class FloatingWindowState(
     val balanceText: String = "0.00 INR",
     val betAmountText: String = "0.00",
+    val betAmountEditableText: String = "0.00",
     val betStepLabel: String = "2×",
     val betStepEnabled: Boolean = true,
     val profitText: String = "+0.00",
@@ -51,32 +61,67 @@ data class FloatingWindowState(
     val maxStreak: Int = 0,
     val bustLabel: String = "B 0",
     val bustAlert: Boolean = false,
+    val flatBustLabel: String = "F 0",
+    val flatBustAlert: Boolean = false,
     val recentRolls: List<FloatingRollBadge> = emptyList(),
     val profitHistory: List<Double> = listOf(0.0),
     val isAutoRunning: Boolean = false,
+    val isRolling: Boolean = false,
     val isAutoMode: Boolean = true
 )
 
 sealed interface FloatingWindowAction {
-    data object PrimaryBetClick : FloatingWindowAction
+    data object ManualBetClick : FloatingWindowAction
+    data object ToggleAutoClick : FloatingWindowAction
     data object HalveBet : FloatingWindowAction
     data object DoubleBet : FloatingWindowAction
+    data class SetBetAmount(val rawText: String) : FloatingWindowAction
+}
+
+enum class DockSide {
+    NONE,
+    LEFT,
+    RIGHT
 }
 
 /**
  * Interactive floating small window overlay (SYSTEM_ALERT_WINDOW) that stays on top of other
- * apps, supports dragging, minimizing to a compact pill, live profit graph updates, Start/Stop
- * AutoBet, and direct ½ / 2× bet controls.
+ * apps: drag anywhere (no extra drag bar needed), swipe toward either edge to dock as a compact
+ * Stake S logo with live W/L, tap to reopen, drag either bottom corner to resize freely, tap Bet
+ * Amount to edit inline, and trigger Manual Bet or Start/Stop Auto directly.
  */
 class FloatingWindowService : Service() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var windowManager: WindowManager? = null
-    private var expandedView: View? = null
-    private var miniPillView: View? = null
+    private var expandedView: DraggableOverlayRoot? = null
+    private var logoBubbleView: View? = null
     private var expandedParams: WindowManager.LayoutParams? = null
-    private var miniParams: WindowManager.LayoutParams? = null
-    private var isMinimized: Boolean = false
+    private var logoParams: WindowManager.LayoutParams? = null
+    private var snapAnimator: ValueAnimator? = null
+    private var isDockedAsLogo: Boolean = false
+    private var isEditingBet: Boolean = false
+
+    private val prefs by lazy {
+        getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    }
+
+    private fun density(): Float = resources.displayMetrics.density
+    private fun screenWidth(): Int = resources.displayMetrics.widthPixels
+    private fun screenHeight(): Int = resources.displayMetrics.heightPixels
+
+    private fun minWidthPx(): Int = (206f * density()).toInt()
+    private fun defaultWidthPx(): Int = (284f * density()).toInt()
+    private fun maxWidthPx(): Int =
+        (screenWidth() - (12f * density()).toInt()).coerceAtMost((400f * density()).toInt()).coerceAtLeast(minWidthPx())
+
+    private fun savedWidthPx(): Int {
+        val raw = prefs.getInt(KEY_WIDTH_PX, defaultWidthPx())
+        return clampWindowWidth(raw, minWidthPx(), maxWidthPx())
+    }
+
+    private fun savedGraphExtraPx(): Int = prefs.getInt(KEY_GRAPH_EXTRA_PX, 0)
+        .coerceIn((-16f * density()).toInt(), (72f * density()).toInt())
 
     override fun onCreate() {
         super.onCreate()
@@ -103,9 +148,9 @@ class FloatingWindowService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
-        if (expandedView == null && miniPillView == null) {
+        if (expandedView == null && logoBubbleView == null) {
             showExpanded()
-        } else if (isMinimized) {
+        } else if (isDockedAsLogo) {
             switchToExpanded()
         }
         bindState(_windowState.value)
@@ -113,6 +158,8 @@ class FloatingWindowService : Service() {
     }
 
     override fun onDestroy() {
+        exitBetEditMode(applyValue = false)
+        snapAnimator?.cancel()
         scope.cancel()
         removeAllViews()
         _isShowing.value = false
@@ -130,28 +177,46 @@ class FloatingWindowService : Service() {
         }
     }
 
-    @SuppressLint("InflateParams")
-    private fun showExpanded() {
+    @SuppressLint("InflateParams", "ClickableViewAccessibility")
+    private fun showExpanded(anchorX: Int? = null, anchorY: Int? = null) {
+        exitBetEditMode(applyValue = false)
+        snapAnimator?.cancel()
         removeAllViews()
-        isMinimized = false
+        isDockedAsLogo = false
         val wm = windowManager ?: return
-        val density = resources.displayMetrics.density
-        val view = LayoutInflater.from(this).inflate(R.layout.overlay_small_window, null)
+        val d = density()
+        val widthPx = savedWidthPx()
+        val graphExtraPx = savedGraphExtraPx()
+        val root = LayoutInflater.from(this).inflate(R.layout.overlay_small_window, null) as DraggableOverlayRoot
+
+        val defaultX = prefs.getInt(KEY_POS_X, (16f * d).toInt())
+        val defaultY = prefs.getInt(KEY_POS_Y, (110f * d).toInt())
+        val maxX = (screenWidth() - widthPx).coerceAtLeast(0)
+        val maxY = (screenHeight() - (220f * d).toInt()).coerceAtLeast(0)
 
         val params = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.WRAP_CONTENT,
+            widthPx,
             WindowManager.LayoutParams.WRAP_CONTENT,
             overlayWindowType(),
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = (16 * density).toInt()
-            y = (110 * density).toInt()
+            x = (anchorX ?: defaultX).coerceIn(0, maxX)
+            y = (anchorY ?: defaultY).coerceIn((28f * d).toInt(), maxY)
         }
 
-        view.findViewById<View>(R.id.floating_btn_expand)?.setOnClickListener {
+        val resizeLeft = root.findViewById<View>(R.id.floating_resize_left)
+        val resizeRight = root.findViewById<View>(R.id.floating_resize_right)
+        val betTextView = root.findViewById<TextView>(R.id.floating_bet_amount_text)
+        val betEditContainer = root.findViewById<View>(R.id.floating_bet_edit_container)
+        val betEditInput = root.findViewById<EditText>(R.id.floating_bet_edit_input)
+        val betEditDone = root.findViewById<View>(R.id.floating_bet_edit_done)
+
+        root.findViewById<View>(R.id.floating_btn_expand)?.setOnClickListener {
+            exitBetEditMode(applyValue = false)
             val open = Intent(this, MainActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or
                     Intent.FLAG_ACTIVITY_SINGLE_TOP or
@@ -160,44 +225,361 @@ class FloatingWindowService : Service() {
             runCatching { startActivity(open) }
             stopSelf()
         }
-        view.findViewById<View>(R.id.floating_btn_minimize)?.setOnClickListener {
-            switchToMiniPill()
+        root.findViewById<View>(R.id.floating_btn_minimize)?.setOnClickListener {
+            exitBetEditMode(applyValue = false)
+            val dockRight = (params.x + params.width / 2f) >= (screenWidth() / 2f)
+            switchToLogoBubble(dockOnRight = dockRight, targetY = params.y)
         }
-        view.findViewById<View>(R.id.floating_btn_close)?.setOnClickListener {
+        root.findViewById<View>(R.id.floating_btn_close)?.setOnClickListener {
+            exitBetEditMode(applyValue = false)
             stopSelf()
         }
-        view.findViewById<View>(R.id.floating_btn_primary)?.setOnClickListener {
-            _actions.tryEmit(FloatingWindowAction.PrimaryBetClick)
+        root.findViewById<View>(R.id.floating_btn_manual_bet)?.setOnClickListener {
+            if (isEditingBet) exitBetEditMode(applyValue = true)
+            _actions.tryEmit(FloatingWindowAction.ManualBetClick)
         }
-        view.findViewById<View>(R.id.floating_btn_halve)?.setOnClickListener {
+        root.findViewById<View>(R.id.floating_btn_primary)?.setOnClickListener {
+            if (isEditingBet) exitBetEditMode(applyValue = true)
+            _actions.tryEmit(FloatingWindowAction.ToggleAutoClick)
+        }
+        root.findViewById<View>(R.id.floating_btn_halve)?.setOnClickListener {
+            if (isEditingBet) exitBetEditMode(applyValue = false)
             _actions.tryEmit(FloatingWindowAction.HalveBet)
         }
-        view.findViewById<View>(R.id.floating_btn_double)?.setOnClickListener {
+        root.findViewById<View>(R.id.floating_btn_double)?.setOnClickListener {
+            if (isEditingBet) exitBetEditMode(applyValue = false)
             _actions.tryEmit(FloatingWindowAction.DoubleBet)
         }
 
-        attachDragListener(
-            dragHandle = view.findViewById(R.id.floating_drag_bar),
-            targetView = view,
-            params = params,
-            onTap = null
-        )
+        // Inline Bet Amount editing on click
+        betTextView?.setOnClickListener {
+            if (!_windowState.value.isAutoRunning) {
+                enterBetEditMode()
+            }
+        }
+        betEditDone?.setOnClickListener {
+            exitBetEditMode(applyValue = true)
+        }
+        betEditInput?.setOnEditorActionListener { _, actionId, _ ->
+            if (actionId == EditorInfo.IME_ACTION_DONE || actionId == EditorInfo.IME_ACTION_GO) {
+                exitBetEditMode(applyValue = true)
+                true
+            } else {
+                false
+            }
+        }
 
-        expandedView = view
+        // Let corner resize handles and active bet EditText receive touches exclusively
+        root.shouldIgnoreIntercept = { ev ->
+            isPointInsideView(resizeLeft, ev.rawX, ev.rawY) ||
+                isPointInsideView(resizeRight, ev.rawX, ev.rawY) ||
+                (isEditingBet && isPointInsideView(betEditContainer, ev.rawX, ev.rawY))
+        }
+
+        // Press & drag from ANY point on the window; swipe to left/right edge to dock as S logo + W/L
+        var dragStartX = 0
+        var dragStartY = 0
+        root.onDragStart = {
+            if (isEditingBet) exitBetEditMode(applyValue = false)
+            snapAnimator?.cancel()
+            dragStartX = params.x
+            dragStartY = params.y
+        }
+        root.onDragMove = { dx, dy, rawX, _ ->
+            val minX = -(params.width * 0.45f).toInt()
+            val maxDragX = screenWidth() - (params.width * 0.55f).toInt()
+            val topLimit = (20f * d).toInt()
+            val bottomLimit = (screenHeight() - (120f * d).toInt()).coerceAtLeast(topLimit)
+            params.x = (dragStartX + dx).coerceIn(minX, maxDragX)
+            params.y = (dragStartY + dy).coerceIn(topLimit, bottomLimit)
+
+            val dockPreview = detectDockEdge(
+                windowX = params.x,
+                windowWidth = params.width,
+                screenWidth = screenWidth(),
+                fingerRawX = rawX,
+                velocityX = 0f,
+                density = d
+            )
+            root.alpha = if (dockPreview != DockSide.NONE) 0.72f else 1f
+            runCatching { wm.updateViewLayout(root, params) }
+        }
+        root.onDragEnd = { rawX, _, velocityX ->
+            root.alpha = 1f
+            val dockSide = detectDockEdge(
+                windowX = params.x,
+                windowWidth = params.width,
+                screenWidth = screenWidth(),
+                fingerRawX = rawX,
+                velocityX = velocityX,
+                density = d
+            )
+            if (dockSide != DockSide.NONE) {
+                switchToLogoBubble(
+                    dockOnRight = dockSide == DockSide.RIGHT,
+                    targetY = params.y
+                )
+            } else {
+                val clampedX = params.x.coerceIn(0, (screenWidth() - params.width).coerceAtLeast(0))
+                val clampedY = params.y.coerceIn((24f * d).toInt(), (screenHeight() - (160f * d).toInt()).coerceAtLeast(24))
+                animateWindowX(root, params, clampedX)
+                params.y = clampedY
+                prefs.edit()
+                    .putInt(KEY_POS_X, clampedX)
+                    .putInt(KEY_POS_Y, clampedY)
+                    .apply()
+            }
+        }
+
+        // Dual corner resize handlers (bottom-left & bottom-right)
+        attachResizeListener(root, params, resizeRight, fromLeft = false)
+        attachResizeListener(root, params, resizeLeft, fromLeft = true)
+
+        expandedView = root
         expandedParams = params
-        runCatching { wm.addView(view, params) }
+        applyProportionalSizing(root, widthPx, graphExtraPx)
+        runCatching { wm.addView(root, params) }
         bindState(_windowState.value)
     }
 
-    @SuppressLint("InflateParams")
-    private fun switchToMiniPill() {
-        val wm = windowManager ?: return
-        val prevX = expandedParams?.x ?: 24
-        val prevY = expandedParams?.y ?: 180
+    private fun enterBetEditMode() {
+        val root = expandedView ?: return
+        val params = expandedParams ?: return
+        val betTextView = root.findViewById<TextView>(R.id.floating_bet_amount_text) ?: return
+        val betEditContainer = root.findViewById<View>(R.id.floating_bet_edit_container) ?: return
+        val betEditInput = root.findViewById<EditText>(R.id.floating_bet_edit_input) ?: return
+
+        isEditingBet = true
+        params.flags = params.flags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE.inv()
+        params.softInputMode = WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE or
+            WindowManager.LayoutParams.SOFT_INPUT_ADJUST_PAN
+        runCatching { windowManager?.updateViewLayout(root, params) }
+
+        betTextView.visibility = View.GONE
+        betEditContainer.visibility = View.VISIBLE
+        betEditInput.setText(_windowState.value.betAmountEditableText)
+        betEditInput.requestFocus()
+        betEditInput.selectAll()
+        betEditInput.postDelayed({
+            runCatching {
+                val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
+                imm.showSoftInput(betEditInput, InputMethodManager.SHOW_IMPLICIT)
+            }
+        }, 80L)
+    }
+
+    private fun exitBetEditMode(applyValue: Boolean) {
+        val root = expandedView
+        val params = expandedParams
+        if (!isEditingBet) return
+        isEditingBet = false
+
+        val betTextView = root?.findViewById<TextView>(R.id.floating_bet_amount_text)
+        val betEditContainer = root?.findViewById<View>(R.id.floating_bet_edit_container)
+        val betEditInput = root?.findViewById<EditText>(R.id.floating_bet_edit_input)
+
+        if (applyValue && betEditInput != null) {
+            val raw = betEditInput.text?.toString().orEmpty().trim()
+            if (raw.isNotEmpty()) {
+                _actions.tryEmit(FloatingWindowAction.SetBetAmount(raw))
+            } else {
+                _actions.tryEmit(FloatingWindowAction.SetBetAmount("0"))
+            }
+        }
+
+        betEditInput?.let { input ->
+            runCatching {
+                val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
+                imm.hideSoftInputFromWindow(input.windowToken, 0)
+            }
+            input.clearFocus()
+        }
+        betEditContainer?.visibility = View.GONE
+        betTextView?.visibility = View.VISIBLE
+
+        if (root != null && params != null) {
+            params.flags = params.flags or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+            params.softInputMode = WindowManager.LayoutParams.SOFT_INPUT_STATE_UNSPECIFIED
+            runCatching { windowManager?.updateViewLayout(root, params) }
+        }
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    private fun attachResizeListener(
+        root: DraggableOverlayRoot,
+        params: WindowManager.LayoutParams,
+        handle: View?,
+        fromLeft: Boolean
+    ) {
+        handle ?: return
+        var startRawX = 0f
+        var startRawY = 0f
+        var startWidth = 0
+        var startRightEdge = 0
+        var startGraphExtra = 0
+
+        handle.setOnTouchListener { _, ev ->
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    if (isEditingBet) exitBetEditMode(applyValue = false)
+                    snapAnimator?.cancel()
+                    startRawX = ev.rawX
+                    startRawY = ev.rawY
+                    startWidth = params.width
+                    startRightEdge = params.x + params.width
+                    startGraphExtra = savedGraphExtraPx()
+                    root.alpha = 0.96f
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = (ev.rawX - startRawX).toInt()
+                    val dy = (ev.rawY - startRawY).toInt()
+                    val rawWidth = if (fromLeft) startWidth - dx else startWidth + dx
+                    val newWidth = clampWindowWidth(rawWidth, minWidthPx(), maxWidthPx())
+                    val newGraphExtra = (startGraphExtra + (dy * 0.65f).toInt())
+                        .coerceIn((-16f * density()).toInt(), (72f * density()).toInt())
+
+                    params.width = newWidth
+                    if (fromLeft) {
+                        params.x = (startRightEdge - newWidth).coerceAtLeast(0)
+                    } else {
+                        val maxX = (screenWidth() - newWidth).coerceAtLeast(0)
+                        params.x = params.x.coerceIn(0, maxX)
+                    }
+
+                    applyProportionalSizing(root, newWidth, newGraphExtra)
+                    runCatching { windowManager?.updateViewLayout(root, params) }
+                    true
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    root.alpha = 1f
+                    val finalGraphExtra = currentGraphExtraPx(root, params.width)
+                    prefs.edit()
+                        .putInt(KEY_WIDTH_PX, params.width)
+                        .putInt(KEY_GRAPH_EXTRA_PX, finalGraphExtra)
+                        .putInt(KEY_POS_X, params.x.coerceAtLeast(0))
+                        .apply()
+                    bindState(_windowState.value)
+                    true
+                }
+                else -> false
+            }
+        }
+    }
+
+    private fun currentGraphExtraPx(root: View, widthPx: Int): Int {
+        val d = density()
+        val scale = (widthPx.toFloat() / defaultWidthPx().toFloat()).coerceIn(0.72f, 1.45f)
+        val baseGraphH = (64f * d * scale).roundToInt()
+        val actualH = root.findViewById<View>(R.id.floating_graph)?.layoutParams?.height ?: baseGraphH
+        return (actualH - baseGraphH).coerceIn((-16f * d).toInt(), (72f * d).toInt())
+    }
+
+    private fun applyProportionalSizing(root: View, widthPx: Int, graphExtraPx: Int) {
+        val d = density()
+        val scale = (widthPx.toFloat() / defaultWidthPx().toFloat()).coerceIn(0.72f, 1.45f)
+
+        root.findViewById<View>(R.id.floating_top_bar)?.layoutParams?.let { lp ->
+            lp.height = (26f * d * scale).roundToInt().coerceIn((22f * d).toInt(), (34f * d).toInt())
+            root.findViewById<View>(R.id.floating_top_bar)?.layoutParams = lp
+        }
+        val headerBadgeH = (30f * d * scale).roundToInt().coerceIn((24f * d).toInt(), (38f * d).toInt())
+        listOf(R.id.floating_streak_badge, R.id.floating_balance_text, R.id.floating_bust_group).forEach { id ->
+            root.findViewById<View>(id)?.let { v ->
+                v.layoutParams.height = headerBadgeH
+                v.requestLayout()
+            }
+        }
+        root.findViewById<View>(R.id.floating_rolls_row)?.let { row ->
+            row.layoutParams.height = (22f * d * scale).roundToInt().coerceIn((18f * d).toInt(), (30f * d).toInt())
+            row.requestLayout()
+        }
+        root.findViewById<View>(R.id.floating_graph)?.let { graph ->
+            val targetH = ((64f * d * scale).roundToInt() + graphExtraPx)
+                .coerceIn((44f * d).toInt(), (150f * d).toInt())
+            graph.layoutParams.height = targetH
+            graph.requestLayout()
+        }
+        root.findViewById<View>(R.id.floating_actions_row)?.let { row ->
+            row.layoutParams.height = (38f * d * scale).roundToInt().coerceIn((31f * d).toInt(), (48f * d).toInt())
+            row.requestLayout()
+        }
+        val actionSp = (12f * scale).coerceIn(10f, 15f)
+        root.findViewById<TextView>(R.id.floating_btn_manual_bet)?.setTextSize(TypedValue.COMPLEX_UNIT_SP, actionSp)
+        root.findViewById<TextView>(R.id.floating_btn_primary)?.setTextSize(TypedValue.COMPLEX_UNIT_SP, actionSp)
+
+        root.findViewById<View>(R.id.floating_bet_row)?.let { row ->
+            row.layoutParams.height = (34f * d * scale).roundToInt().coerceIn((28f * d).toInt(), (44f * d).toInt())
+            row.requestLayout()
+        }
+
+        // Crisp proportional text scaling
+        root.findViewById<TextView>(R.id.floating_balance_text)?.setTextSize(
+            TypedValue.COMPLEX_UNIT_SP,
+            (11f * scale).coerceIn(9f, 14f)
+        )
+        root.findViewById<TextView>(R.id.floating_streak_badge)?.setTextSize(
+            TypedValue.COMPLEX_UNIT_SP,
+            (10f * scale).coerceIn(8.5f, 12.5f)
+        )
+        val bustSp = (10f * scale).coerceIn(8.5f, 12.5f)
+        root.findViewById<TextView>(R.id.floating_bust_badge)?.setTextSize(TypedValue.COMPLEX_UNIT_SP, bustSp)
+        root.findViewById<TextView>(R.id.floating_flat_bust_badge)?.setTextSize(TypedValue.COMPLEX_UNIT_SP, bustSp)
+        root.findViewById<TextView>(R.id.floating_profit_text)?.setTextSize(
+            TypedValue.COMPLEX_UNIT_SP,
+            (10.5f * scale).coerceIn(9f, 13.5f)
+        )
+        root.findViewById<TextView>(R.id.floating_wagered_text)?.setTextSize(
+            TypedValue.COMPLEX_UNIT_SP,
+            (10f * scale).coerceIn(8.5f, 12.5f)
+        )
+        root.findViewById<TextView>(R.id.floating_wins_text)?.setTextSize(
+            TypedValue.COMPLEX_UNIT_SP,
+            (10.5f * scale).coerceIn(9f, 13f)
+        )
+        root.findViewById<TextView>(R.id.floating_losses_text)?.setTextSize(
+            TypedValue.COMPLEX_UNIT_SP,
+            (10f * scale).coerceIn(8.5f, 12.5f)
+        )
+        root.findViewById<TextView>(R.id.floating_bet_amount_text)?.setTextSize(
+            TypedValue.COMPLEX_UNIT_SP,
+            (11f * scale).coerceIn(9f, 13f)
+        )
+        val rollSp = (9.5f * scale).coerceIn(8f, 12f)
+        listOf(
+            R.id.floating_roll_0,
+            R.id.floating_roll_1,
+            R.id.floating_roll_2,
+            R.id.floating_roll_3,
+            R.id.floating_roll_4
+        ).forEach { id ->
+            root.findViewById<TextView>(id)?.setTextSize(TypedValue.COMPLEX_UNIT_SP, rollSp)
+        }
+    }
+
+    @SuppressLint("InflateParams", "ClickableViewAccessibility")
+    private fun switchToLogoBubble(dockOnRight: Boolean, targetY: Int) {
+        exitBetEditMode(applyValue = false)
+        snapAnimator?.cancel()
         removeAllViews()
-        isMinimized = true
+        isDockedAsLogo = true
+        val wm = windowManager ?: return
+        val d = density()
+        val edgeInset = (4f * d).toInt()
 
         val view = LayoutInflater.from(this).inflate(R.layout.overlay_mini_pill, null)
+        // Update W/L first so measured width matches text accurately
+        view.findViewById<TextView>(R.id.mini_logo_wl_text)?.text =
+            "${_windowState.value.wins}W/${_windowState.value.losses}L"
+        view.measure(
+            View.MeasureSpec.makeMeasureSpec(screenWidth(), View.MeasureSpec.AT_MOST),
+            View.MeasureSpec.makeMeasureSpec(screenHeight(), View.MeasureSpec.AT_MOST)
+        )
+        val estW = view.measuredWidth.coerceAtLeast((54f * d).toInt())
+        val estH = view.measuredHeight.coerceAtLeast((64f * d).toInt())
+        val startX = if (dockOnRight) (screenWidth() - estW - edgeInset).coerceAtLeast(0) else edgeInset
+        val safeY = targetY.coerceIn((36f * d).toInt(), (screenHeight() - estH - (48f * d).toInt()).coerceAtLeast(36))
+
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
@@ -207,102 +589,141 @@ class FloatingWindowService : Service() {
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = prevX
-            y = prevY
+            x = startX
+            y = safeY
         }
 
-        attachDragListener(
-            dragHandle = view,
-            targetView = view,
-            params = params,
-            onTap = { switchToExpanded() }
-        )
+        prefs.edit()
+            .putBoolean(KEY_DOCK_RIGHT, dockOnRight)
+            .putInt(KEY_POS_Y, safeY)
+            .apply()
 
-        miniPillView = view
-        miniParams = params
-        runCatching { wm.addView(view, params) }
-        bindState(_windowState.value)
-    }
-
-    private fun switchToExpanded() {
-        val prevX = miniParams?.x
-        val prevY = miniParams?.y
-        showExpanded()
-        if (prevX != null && prevY != null) {
-            expandedParams?.let { p ->
-                val dm = resources.displayMetrics
-                val maxX = (dm.widthPixels - (276 * dm.density).toInt()).coerceAtLeast(0)
-                val maxY = (dm.heightPixels - (280 * dm.density).toInt()).coerceAtLeast(0)
-                p.x = prevX.coerceIn(0, maxX)
-                p.y = prevY.coerceIn(0, maxY)
-                expandedView?.let { v ->
-                    runCatching { windowManager?.updateViewLayout(v, p) }
-                }
-            }
-        }
-    }
-
-    @SuppressLint("ClickableViewAccessibility")
-    private fun attachDragListener(
-        dragHandle: View?,
-        targetView: View,
-        params: WindowManager.LayoutParams,
-        onTap: (() -> Unit)?
-    ) {
-        dragHandle ?: return
+        val touchSlop = ViewConfiguration.get(this).scaledTouchSlop.coerceAtLeast(8)
         var initialX = 0
         var initialY = 0
-        var initialTouchX = 0f
-        var initialTouchY = 0f
+        var downRawX = 0f
+        var downRawY = 0f
         var moved = false
 
-        dragHandle.setOnTouchListener { _, event ->
-            when (event.actionMasked) {
+        view.setOnTouchListener { _, ev ->
+            val currentW = view.width.takeIf { it > 0 } ?: estW
+            val currentH = view.height.takeIf { it > 0 } ?: estH
+            when (ev.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
+                    snapAnimator?.cancel()
                     initialX = params.x
                     initialY = params.y
-                    initialTouchX = event.rawX
-                    initialTouchY = event.rawY
+                    downRawX = ev.rawX
+                    downRawY = ev.rawY
                     moved = false
                     true
                 }
                 MotionEvent.ACTION_MOVE -> {
-                    val dx = (event.rawX - initialTouchX).toInt()
-                    val dy = (event.rawY - initialTouchY).toInt()
-                    if (abs(dx) > 6 || abs(dy) > 6) moved = true
-                    params.x = (initialX + dx).coerceAtLeast(0)
-                    params.y = (initialY + dy).coerceAtLeast(0)
-                    runCatching { windowManager?.updateViewLayout(targetView, params) }
+                    val dx = (ev.rawX - downRawX).toInt()
+                    val dy = (ev.rawY - downRawY).toInt()
+                    if (!moved && hypot(dx.toDouble(), dy.toDouble()) > touchSlop) {
+                        moved = true
+                    }
+                    params.x = (initialX + dx).coerceIn(0, (screenWidth() - currentW).coerceAtLeast(0))
+                    params.y = (initialY + dy).coerceIn(
+                        (32f * d).toInt(),
+                        (screenHeight() - currentH - (32f * d).toInt()).coerceAtLeast(32)
+                    )
+                    runCatching { wm.updateViewLayout(view, params) }
                     true
                 }
-                MotionEvent.ACTION_UP -> {
-                    if (!moved) onTap?.invoke()
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    if (!moved) {
+                        switchToExpanded()
+                    } else {
+                        val snapRight = (params.x + currentW / 2f) >= (screenWidth() / 2f)
+                        val targetX = if (snapRight) {
+                            (screenWidth() - currentW - edgeInset).coerceAtLeast(0)
+                        } else {
+                            edgeInset
+                        }
+                        prefs.edit()
+                            .putBoolean(KEY_DOCK_RIGHT, snapRight)
+                            .putInt(KEY_POS_Y, params.y)
+                            .apply()
+                        animateWindowX(view, params, targetX)
+                    }
                     true
                 }
                 else -> false
             }
         }
+
+        logoBubbleView = view
+        logoParams = params
+        runCatching { wm.addView(view, params) }
+        bindState(_windowState.value)
+    }
+
+    private fun switchToExpanded() {
+        val dockRight = prefs.getBoolean(KEY_DOCK_RIGHT, true)
+        val prevY = logoParams?.y ?: prefs.getInt(KEY_POS_Y, (110f * density()).toInt())
+        val widthPx = savedWidthPx()
+        val margin = (8f * density()).toInt()
+        val openX = if (dockRight) {
+            (screenWidth() - widthPx - margin).coerceAtLeast(0)
+        } else {
+            margin
+        }
+        showExpanded(anchorX = openX, anchorY = prevY)
+    }
+
+    private fun animateWindowX(view: View, params: WindowManager.LayoutParams, targetX: Int) {
+        snapAnimator?.cancel()
+        val startX = params.x
+        if (startX == targetX) return
+        snapAnimator = ValueAnimator.ofInt(startX, targetX).apply {
+            duration = 170L
+            interpolator = DecelerateInterpolator()
+            addUpdateListener { anim ->
+                params.x = anim.animatedValue as Int
+                runCatching { windowManager?.updateViewLayout(view, params) }
+            }
+            start()
+        }
+    }
+
+    private fun isPointInsideView(view: View?, rawX: Float, rawY: Float): Boolean {
+        view ?: return false
+        if (view.visibility != View.VISIBLE) return false
+        val loc = IntArray(2)
+        view.getLocationOnScreen(loc)
+        val hitPad = (8f * density()).toInt()
+        val rect = Rect(
+            loc[0] - hitPad,
+            loc[1] - hitPad,
+            loc[0] + view.width + hitPad,
+            loc[1] + view.height + hitPad
+        )
+        return rect.contains(rawX.toInt(), rawY.toInt())
     }
 
     private fun bindState(state: FloatingWindowState) {
         val profitColor = if (state.isPositive) Color.parseColor("#00E701") else Color.parseColor("#FF4B6B")
-        val mutedColor = Color.parseColor("#B1BAD3")
+        val mutedColor = Color.parseColor("#8196A8")
         val winBgColor = Color.parseColor("#00E701")
         val lossBgColor = Color.parseColor("#2F4553")
 
-        miniPillView?.let { pill ->
-            pill.findViewById<TextView>(R.id.mini_pill_dot)?.setTextColor(
-                if (state.isAutoRunning) profitColor else mutedColor
-            )
-            pill.findViewById<TextView>(R.id.mini_pill_profit)?.apply {
-                text = state.profitText
-                setTextColor(profitColor)
+        logoBubbleView?.let { bubble ->
+            val dotView = bubble.findViewById<View>(R.id.mini_logo_status_dot)
+            val dotColor = if (state.isAutoRunning) profitColor else mutedColor
+            val dotDrawable = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(dotColor)
+                setStroke((1.5f * density()).toInt().coerceAtLeast(1), Color.parseColor("#1A2C38"))
             }
+            dotView?.background = dotDrawable
+            bubble.findViewById<TextView>(R.id.mini_logo_wl_text)?.text = "${state.wins}W/${state.losses}L"
         }
 
         expandedView?.let { view ->
             view.findViewById<TextView>(R.id.floating_streak_badge)?.apply {
-                text = "${state.curStreak} / ${state.maxStreak}"
+                text = "${state.curStreak}/${state.maxStreak}"
                 setTextColor(if (state.curStreak >= 5) Color.parseColor("#FF4B6B") else Color.WHITE)
             }
             view.findViewById<TextView>(R.id.floating_balance_text)?.text = state.balanceText
@@ -310,6 +731,12 @@ class FloatingWindowService : Service() {
                 text = state.bustLabel
                 setTextColor(
                     if (state.bustAlert) Color.parseColor("#FF4B6B") else Color.parseColor("#00E701")
+                )
+            }
+            view.findViewById<TextView>(R.id.floating_flat_bust_badge)?.apply {
+                text = state.flatBustLabel
+                setTextColor(
+                    if (state.flatBustAlert) Color.parseColor("#FF4B6B") else Color.parseColor("#00E701")
                 )
             }
 
@@ -326,7 +753,7 @@ class FloatingWindowService : Service() {
                 val badge = displayRolls.getOrNull(idx)
                 val bg = GradientDrawable().apply {
                     shape = GradientDrawable.RECTANGLE
-                    cornerRadius = 6f * resources.displayMetrics.density
+                    cornerRadius = 6f * density()
                     setColor(
                         when {
                             badge == null -> Color.parseColor("#0F212E")
@@ -338,21 +765,24 @@ class FloatingWindowService : Service() {
                 tv.background = bg
                 if (badge == null) {
                     tv.text = "—"
-                    tv.setTextColor(mutedColor)
+                    tv.setTextColor(Color.parseColor("#B1BAD3"))
                 } else {
                     tv.text = badge.text
                     tv.setTextColor(if (badge.isWin) Color.parseColor("#051B0B") else Color.WHITE)
                 }
             }
 
+            val graphView = view.findViewById<ImageView>(R.id.floating_graph)
+            val targetW = ((expandedParams?.width ?: defaultWidthPx()) * 2).coerceIn(320, 900)
+            val targetH = ((graphView?.layoutParams?.height ?: (64f * density()).toInt()) * 2).coerceIn(100, 320)
             val bmp = ProfitGraphBitmapRenderer.render(
                 values = state.profitHistory,
-                widthPx = 520,
-                heightPx = 132,
+                widthPx = targetW,
+                heightPx = targetH,
                 showHeader = false,
                 palette = ProfitGraphPalette.stakeFloatingCard()
             )
-            view.findViewById<ImageView>(R.id.floating_graph)?.setImageBitmap(bmp)
+            graphView?.setImageBitmap(bmp)
 
             view.findViewById<TextView>(R.id.floating_profit_text)?.apply {
                 text = "Profit ${state.profitText}"
@@ -362,24 +792,27 @@ class FloatingWindowService : Service() {
             view.findViewById<TextView>(R.id.floating_wins_text)?.text = "Wins ${state.wins}"
             view.findViewById<TextView>(R.id.floating_losses_text)?.text = "Losses ${state.losses}"
 
+            // Dedicated Manual Bet button + Start/Stop Auto button
+            view.findViewById<TextView>(R.id.floating_btn_manual_bet)?.apply {
+                val enabled = !state.isAutoRunning && !state.isRolling
+                isEnabled = enabled
+                alpha = if (enabled) 1f else 0.45f
+                text = if (state.isRolling && !state.isAutoRunning) "..." else "Bet"
+            }
             view.findViewById<TextView>(R.id.floating_btn_primary)?.apply {
-                when {
-                    !state.isAutoMode -> {
-                        text = "Bet"
-                        setBackgroundResource(R.drawable.bg_floating_primary_btn)
-                    }
-                    state.isAutoRunning -> {
-                        text = "■  Stop Autobet"
-                        setBackgroundResource(R.drawable.bg_notif_stop_btn)
-                    }
-                    else -> {
-                        text = "▶  Start Autobet"
-                        setBackgroundResource(R.drawable.bg_floating_primary_btn)
-                    }
+                if (state.isAutoRunning) {
+                    text = "■  Stop Auto"
+                    setBackgroundResource(R.drawable.bg_notif_stop_btn)
+                } else {
+                    text = "▶  Start Auto"
+                    setBackgroundResource(R.drawable.bg_floating_primary_btn)
                 }
             }
 
-            view.findViewById<TextView>(R.id.floating_bet_amount_text)?.text = "Bet ${state.betAmountText}"
+            // Don't overwrite text while user is actively typing inside the inline EditText
+            if (!isEditingBet) {
+                view.findViewById<TextView>(R.id.floating_bet_amount_text)?.text = "Bet ${state.betAmountText}"
+            }
             view.findViewById<TextView>(R.id.floating_btn_double)?.apply {
                 text = if (state.betStepEnabled) state.betStepLabel else "Off"
                 alpha = if (state.betStepEnabled) 1f else 0.4f
@@ -391,14 +824,21 @@ class FloatingWindowService : Service() {
     private fun removeAllViews() {
         val wm = windowManager
         expandedView?.let { v -> runCatching { wm?.removeView(v) } }
-        miniPillView?.let { v -> runCatching { wm?.removeView(v) } }
+        logoBubbleView?.let { v -> runCatching { wm?.removeView(v) } }
         expandedView = null
-        miniPillView = null
+        logoBubbleView = null
     }
 
     companion object {
         const val ACTION_SHOW = "com.example.stake.ACTION_SHOW_FLOATING"
         const val ACTION_STOP = "com.example.stake.ACTION_STOP_FLOATING"
+
+        private const val PREFS_NAME = "stake_floating_prefs"
+        private const val KEY_WIDTH_PX = "floating_width_px"
+        private const val KEY_GRAPH_EXTRA_PX = "floating_graph_extra_px"
+        private const val KEY_POS_X = "floating_pos_x"
+        private const val KEY_POS_Y = "floating_pos_y"
+        private const val KEY_DOCK_RIGHT = "floating_dock_right"
 
         private val _isShowing = MutableStateFlow(false)
         val isShowing: StateFlow<Boolean> = _isShowing.asStateFlow()
@@ -408,6 +848,44 @@ class FloatingWindowService : Service() {
 
         private val _actions = MutableSharedFlow<FloatingWindowAction>(extraBufferCapacity = 4)
         val actions: SharedFlow<FloatingWindowAction> = _actions.asSharedFlow()
+
+        internal fun clampWindowWidth(rawWidthPx: Int, minWidthPx: Int, maxWidthPx: Int): Int {
+            val safeMax = maxWidthPx.coerceAtLeast(minWidthPx)
+            return rawWidthPx.coerceIn(minWidthPx, safeMax)
+        }
+
+        internal fun detectDockEdge(
+            windowX: Int,
+            windowWidth: Int,
+            screenWidth: Int,
+            fingerRawX: Float,
+            velocityX: Float,
+            density: Float
+        ): DockSide {
+            val edgeOverlapPx = (24f * density)
+            val fingerEdgePx = (24f * density)
+            val gentleFlickPx = (850f * density)
+            val strongFlickPx = (1450f * density)
+
+            val leftHit = windowX <= -edgeOverlapPx ||
+                fingerRawX <= fingerEdgePx ||
+                (velocityX < -gentleFlickPx && windowX < screenWidth * 0.28f) ||
+                velocityX < -strongFlickPx
+            val rightHit = (windowX + windowWidth) >= (screenWidth + edgeOverlapPx) ||
+                fingerRawX >= (screenWidth - fingerEdgePx) ||
+                (velocityX > gentleFlickPx && (windowX + windowWidth) > screenWidth * 0.72f) ||
+                velocityX > strongFlickPx
+
+            return when {
+                leftHit && !rightHit -> DockSide.LEFT
+                rightHit && !leftHit -> DockSide.RIGHT
+                leftHit && rightHit -> {
+                    val center = windowX + windowWidth / 2f
+                    if (center < screenWidth / 2f) DockSide.LEFT else DockSide.RIGHT
+                }
+                else -> DockSide.NONE
+            }
+        }
 
         fun canDrawOverlay(context: Context): Boolean {
             return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
