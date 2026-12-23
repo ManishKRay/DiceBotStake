@@ -27,6 +27,12 @@ import com.example.model.SuggestionMode
 import com.example.model.SupportedCoins
 import com.example.service.BackgroundBotService
 import com.example.service.BackgroundStatsPayload
+import com.example.service.FloatingRollBadge
+import com.example.service.FloatingWindowAction
+import com.example.service.FloatingWindowService
+import com.example.service.FloatingWindowState
+import com.example.model.calculateGreyToBust
+import com.example.ui.components.formatStepButtonLabel
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -67,6 +73,103 @@ class DiceViewModel(application: Application) : AndroidViewModel(application) {
         }
         startAutoBalanceRefreshLoop()
         startExchangeRateRefreshLoop()
+        observeFloatingWindowBridge()
+    }
+
+    private fun observeFloatingWindowBridge() {
+        viewModelScope.launch {
+            FloatingWindowService.actions.collect { action ->
+                when (action) {
+                    FloatingWindowAction.PrimaryBetClick -> onPrimaryBetButtonClicked()
+                    FloatingWindowAction.HalveBet -> halveBet()
+                    FloatingWindowAction.DoubleBet -> doubleBet()
+                }
+            }
+        }
+        viewModelScope.launch {
+            _uiState.collect { st ->
+                if (FloatingWindowService.isShowing.value) {
+                    FloatingWindowService.updateState(buildFloatingWindowState(st))
+                }
+            }
+        }
+    }
+
+    fun currentFloatingWindowState(): FloatingWindowState = buildFloatingWindowState(_uiState.value)
+
+    private fun buildFloatingWindowState(state: DiceUiState): FloatingWindowState {
+        val coin = state.activeCoin
+        val targetCurrency = state.settings.displayCurrency
+        val showConverted = !state.balanceHidden &&
+            targetCurrency != DisplayCurrency.OFF &&
+            !coin.code.equals(targetCurrency.code, ignoreCase = true)
+        val convertedBal = if (showConverted) {
+            state.exchangeRates.convert(state.activeBalance, coin, targetCurrency)
+        } else null
+        val balText = when {
+            state.balanceHidden -> "••••••"
+            convertedBal != null -> com.example.data.formatDisplayAmount(convertedBal, targetCurrency)
+            else -> SupportedCoins.formatAmount(state.activeBalance, coin)
+        }
+        val sign = if (state.sessionProfit >= 0.0) "+" else ""
+        val profitVal = if (showConverted) {
+            state.exchangeRates.convert(state.sessionProfit, coin, targetCurrency)
+        } else null
+        val profitLabel = if (profitVal != null) {
+            "$sign${com.example.data.formatDisplayAmount(profitVal, targetCurrency)}"
+        } else {
+            "$sign${SupportedCoins.formatAmount(state.sessionProfit, coin)}"
+        }
+        val wagVal = if (showConverted) {
+            state.exchangeRates.convert(state.sessionWagered, coin, targetCurrency)
+        } else null
+        val wagLabel = if (wagVal != null) {
+            com.example.data.formatDisplayAmount(wagVal, targetCurrency)
+        } else {
+            SupportedCoins.formatAmount(state.sessionWagered, coin)
+        }
+        val betVal = if (showConverted) {
+            state.exchangeRates.convert(state.betAmount, coin, targetCurrency)
+        } else null
+        val betLabel = if (betVal != null) {
+            com.example.data.formatDisplayAmount(betVal, targetCurrency)
+        } else {
+            SupportedCoins.formatAmount(state.betAmount, coin)
+        }
+        val bust = calculateGreyToBust(
+            balance = state.activeBalance,
+            currentBet = state.betAmount,
+            stepFactor = state.settings.betStepFactor,
+            coin = coin,
+            winChancePercent = state.winChance,
+            useMultiple = state.settings.betStepEnabled
+        )
+        val bustShort = if (bust.capped) "B 500+" else "B ${bust.greyCount}"
+        val rollBadges = state.recentRolls.takeLast(5).map { r ->
+            FloatingRollBadge(
+                text = String.format(Locale.US, "%.1f", r.roll),
+                isWin = r.isWin
+            )
+        }
+        return FloatingWindowState(
+            balanceText = balText,
+            betAmountText = betLabel,
+            betStepLabel = formatStepButtonLabel(state.settings.betStepFactor),
+            betStepEnabled = state.settings.betStepEnabled,
+            profitText = profitLabel,
+            isPositive = state.sessionProfit >= 0.0,
+            wageredText = wagLabel,
+            wins = state.sessionWins,
+            losses = state.sessionLosses,
+            curStreak = state.consecutiveLosses,
+            maxStreak = state.maxConsecutiveLosses,
+            bustLabel = bustShort,
+            bustAlert = bust.greyCount <= 3,
+            recentRolls = rollBadges,
+            profitHistory = state.profitHistory,
+            isAutoRunning = state.isAutoRunning,
+            isAutoMode = state.betMode == BetMode.AUTO
+        )
     }
 
     private fun startExchangeRateRefreshLoop() {
@@ -1217,16 +1320,6 @@ class DiceViewModel(application: Application) : AndroidViewModel(application) {
             return null
         }
 
-        if (amount <= 0.0) {
-            _uiState.update {
-                it.copy(
-                    isRolling = false,
-                    statusBanner = "Enter a bet amount above 0 to place a bet."
-                )
-            }
-            return null
-        }
-
         _uiState.update { it.copy(isRolling = true, statusBanner = null) }
 
         val rollResult: RollResult? = try {
@@ -1242,7 +1335,11 @@ class DiceViewModel(application: Application) : AndroidViewModel(application) {
             apiOutcome.fold(
                 onSuccess = { remote ->
                     val profit = remote.payout - remote.amount
-                    val isWin = profit > 0.0
+                    val isWin = if (remote.amount == 0.0) {
+                        remote.payoutMultiplier > 0.0
+                    } else {
+                        profit > 0.0
+                    }
                     RollResult(
                         id = remote.id.ifEmpty { UUID.randomUUID().toString() },
                         roll = remote.roll,

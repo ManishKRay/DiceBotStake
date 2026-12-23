@@ -96,7 +96,8 @@ data class MultiplierSettings(
     val notifStatusIconEnabled: Boolean = true, // Small circular S icon beside clock
     val notifPanelEnabled: Boolean = true,      // Ongoing AutoBet notification panel & lock screen card
     val showFlatBustIn: Boolean = true,         // Show Flat Bet Bust In beside BUST in header & Bal Bust card
-    val displayCurrency: DisplayCurrency = DisplayCurrency.INR // Convert coin balances & bet box to INR/USDT/USD
+    val displayCurrency: DisplayCurrency = DisplayCurrency.INR, // Convert coin balances & bet box to INR/USDT/USD
+    val smallWindowOnBack: Boolean = false      // Switch to floating small window when leaving/backing out of app
 )
 
 data class AutoBetConfig(

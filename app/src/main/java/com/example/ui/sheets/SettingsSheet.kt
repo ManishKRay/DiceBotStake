@@ -101,6 +101,8 @@ fun SettingsBottomSheet(
     onRefreshRates: () -> Unit = {},
     onUpdateBetStepFactor: (Double) -> Unit = {},
     onUpdateBetStepEnabled: (Boolean) -> Unit = {},
+    hasOverlayPermission: Boolean = true,
+    onRequestOverlayPermission: () -> Unit = {},
     onApplySettings: (MultiplierSettings) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -658,6 +660,55 @@ fun SettingsBottomSheet(
                     patch { it.copy(notifPanelEnabled = checked) }
                 }
             }
+
+            // 6. Small Window (floating mini window & auto-switch on Back / leaving app)
+            SectionCard(title = "Small Window") {
+                ToggleRow(
+                    label = "Small Window on Back",
+                    checked = settings.smallWindowOnBack,
+                    modifier = Modifier.testTag("settings_small_window_on_back_toggle")
+                ) { checked ->
+                    patch { it.copy(smallWindowOnBack = checked) }
+                    if (checked && !hasOverlayPermission) {
+                        onRequestOverlayPermission()
+                    }
+                }
+                Text(
+                    text = "Automatically switches to the floating small window when you press Back or leave the app.",
+                    color = StakeTextMuted,
+                    fontFamily = InterFontFamily,
+                    fontSize = 10.5.sp
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 44.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(StakeSurfaceControl)
+                        .border(1.dp, StakeBorder, RoundedCornerShape(8.dp))
+                        .clickable(onClick = onRequestOverlayPermission)
+                        .padding(horizontal = 10.dp, vertical = 8.dp)
+                        .testTag("settings_overlay_permission_row"),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Display Over Other Apps",
+                        color = StakeTextPrimary,
+                        fontFamily = InterFontFamily,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 12.sp
+                    )
+                    Text(
+                        text = if (hasOverlayPermission) "Allowed" else "Tap to Allow",
+                        color = if (hasOverlayPermission) StakeGreenWin else StakeBluePrimary,
+                        fontFamily = InterFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 11.5.sp
+                    )
+                }
+            }
         }
     }
 }
@@ -845,10 +896,11 @@ fun SheetInputField(
 private fun ToggleRow(
     label: String,
     checked: Boolean,
+    modifier: Modifier = Modifier,
     onCheckedChange: (Boolean) -> Unit
 ) {
     Row(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .clickable { onCheckedChange(!checked) }
             .padding(vertical = 2.dp),

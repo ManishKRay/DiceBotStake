@@ -1,0 +1,335 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/floating_root"
+    android:layout_width="276dp"
+    android:layout_height="wrap_content"
+    android:background="@drawable/bg_floating_window"
+    android:elevation="12dp"
+    android:orientation="vertical"
+    android:paddingStart="9dp"
+    android:paddingTop="6dp"
+    android:paddingEnd="9dp"
+    android:paddingBottom="9dp">
+
+    <!-- Top draggable window bar (Expand, Minimize, Handle, Close) -->
+    <LinearLayout
+        android:id="@+id/floating_drag_bar"
+        android:layout_width="match_parent"
+        android:layout_height="28dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <TextView
+            android:id="@+id/floating_btn_expand"
+            android:layout_width="28dp"
+            android:layout_height="26dp"
+            android:background="@drawable/bg_floating_pill"
+            android:contentDescription="Open Full App"
+            android:gravity="center"
+            android:text="↗"
+            android:textColor="#FFFFFFFF"
+            android:textSize="13sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/floating_btn_minimize"
+            android:layout_width="28dp"
+            android:layout_height="26dp"
+            android:layout_marginStart="5dp"
+            android:background="@drawable/bg_floating_pill"
+            android:contentDescription="Minimize Window"
+            android:gravity="center"
+            android:text="−"
+            android:textColor="#FFFFFFFF"
+            android:textSize="15sp"
+            android:textStyle="bold" />
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:gravity="center">
+
+            <TextView
+                android:layout_width="38dp"
+                android:layout_height="4dp"
+                android:background="#66FFFFFF" />
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/floating_btn_close"
+            android:layout_width="28dp"
+            android:layout_height="26dp"
+            android:background="@drawable/bg_floating_pill"
+            android:contentDescription="Close Small Window"
+            android:gravity="center"
+            android:text="×"
+            android:textColor="#FFB1BAD3"
+            android:textSize="16sp"
+            android:textStyle="bold" />
+    </LinearLayout>
+
+    <!-- Mini top header: CUR/MAX | Balance | BUST/FLAT -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="5dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <TextView
+            android:id="@+id/floating_streak_badge"
+            android:layout_width="wrap_content"
+            android:layout_height="30dp"
+            android:background="@drawable/bg_floating_pill"
+            android:gravity="center"
+            android:paddingStart="7dp"
+            android:paddingEnd="7dp"
+            android:text="0 / 0"
+            android:textColor="#FFFFFFFF"
+            android:textSize="10.5sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/floating_balance_text"
+            android:layout_width="0dp"
+            android:layout_height="30dp"
+            android:layout_marginStart="5dp"
+            android:layout_marginEnd="5dp"
+            android:layout_weight="1"
+            android:background="@drawable/bg_floating_pill"
+            android:ellipsize="end"
+            android:gravity="center"
+            android:maxLines="1"
+            android:paddingStart="6dp"
+            android:paddingEnd="6dp"
+            android:text="0.00 INR"
+            android:textColor="#FFFFFFFF"
+            android:textSize="11.5sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/floating_bust_badge"
+            android:layout_width="wrap_content"
+            android:layout_height="30dp"
+            android:background="@drawable/bg_floating_pill"
+            android:gravity="center"
+            android:paddingStart="7dp"
+            android:paddingEnd="7dp"
+            android:text="B 0"
+            android:textColor="#FF00E701"
+            android:textSize="10.5sp"
+            android:textStyle="bold" />
+    </LinearLayout>
+
+    <!-- Last 5 roll result pills -->
+    <LinearLayout
+        android:id="@+id/floating_rolls_row"
+        android:layout_width="match_parent"
+        android:layout_height="22dp"
+        android:layout_marginTop="5dp"
+        android:gravity="center"
+        android:orientation="horizontal">
+
+        <TextView
+            android:id="@+id/floating_roll_0"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_marginEnd="3dp"
+            android:layout_weight="1"
+            android:background="@drawable/bg_floating_pill"
+            android:gravity="center"
+            android:maxLines="1"
+            android:text="—"
+            android:textColor="#FFB1BAD3"
+            android:textSize="9.5sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/floating_roll_1"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_marginEnd="3dp"
+            android:layout_weight="1"
+            android:background="@drawable/bg_floating_pill"
+            android:gravity="center"
+            android:maxLines="1"
+            android:text="—"
+            android:textColor="#FFB1BAD3"
+            android:textSize="9.5sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/floating_roll_2"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_marginEnd="3dp"
+            android:layout_weight="1"
+            android:background="@drawable/bg_floating_pill"
+            android:gravity="center"
+            android:maxLines="1"
+            android:text="—"
+            android:textColor="#FFB1BAD3"
+            android:textSize="9.5sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/floating_roll_3"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_marginEnd="3dp"
+            android:layout_weight="1"
+            android:background="@drawable/bg_floating_pill"
+            android:gravity="center"
+            android:maxLines="1"
+            android:text="—"
+            android:textColor="#FFB1BAD3"
+            android:textSize="9.5sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/floating_roll_4"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:background="@drawable/bg_floating_pill"
+            android:gravity="center"
+            android:maxLines="1"
+            android:text="—"
+            android:textColor="#FFB1BAD3"
+            android:textSize="9.5sp"
+            android:textStyle="bold" />
+    </LinearLayout>
+
+    <!-- Live mini profit graph -->
+    <ImageView
+        android:id="@+id/floating_graph"
+        android:layout_width="match_parent"
+        android:layout_height="66dp"
+        android:layout_marginTop="5dp"
+        android:contentDescription="Mini live profit graph"
+        android:scaleType="fitXY" />
+
+    <!-- Compact Profit / Wagered / Wins / Losses row -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="5dp"
+        android:orientation="horizontal">
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:orientation="vertical">
+
+            <TextView
+                android:id="@+id/floating_profit_text"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:text="Profit +0.00"
+                android:textColor="#FF00E701"
+                android:textSize="10.5sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/floating_wagered_text"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:text="Wag 0.00"
+                android:textColor="#FFB1BAD3"
+                android:textSize="10sp" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:gravity="end"
+            android:orientation="vertical">
+
+            <TextView
+                android:id="@+id/floating_wins_text"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Wins 0"
+                android:textColor="#FF00E701"
+                android:textSize="10.5sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/floating_losses_text"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Losses 0"
+                android:textColor="#FFFF4B6B"
+                android:textSize="10sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+    </LinearLayout>
+
+    <!-- Primary Bet / Start Autobet / Stop Autobet button -->
+    <TextView
+        android:id="@+id/floating_btn_primary"
+        android:layout_width="match_parent"
+        android:layout_height="38dp"
+        android:layout_marginTop="6dp"
+        android:background="@drawable/bg_floating_primary_btn"
+        android:gravity="center"
+        android:text="Start Autobet"
+        android:textColor="#FFFFFFFF"
+        android:textSize="12.5sp"
+        android:textStyle="bold" />
+
+    <!-- Bet Amount readout + ½ / 2× controls -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="32dp"
+        android:layout_marginTop="5dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <TextView
+            android:id="@+id/floating_bet_amount_text"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:background="@drawable/bg_floating_pill"
+            android:ellipsize="end"
+            android:gravity="center_vertical"
+            android:maxLines="1"
+            android:paddingStart="8dp"
+            android:paddingEnd="8dp"
+            android:text="Bet 0.00"
+            android:textColor="#FFFFFFFF"
+            android:textSize="11sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/floating_btn_halve"
+            android:layout_width="40dp"
+            android:layout_height="match_parent"
+            android:layout_marginStart="4dp"
+            android:background="@drawable/bg_floating_step_btn"
+            android:gravity="center"
+            android:text="½"
+            android:textColor="#FFFFFFFF"
+            android:textSize="12sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/floating_btn_double"
+            android:layout_width="46dp"
+            android:layout_height="match_parent"
+            android:layout_marginStart="4dp"
+            android:background="@drawable/bg_floating_step_btn"
+            android:gravity="center"
+            android:text="2×"
+            android:textColor="#FFFFFFFF"
+            android:textSize="11.5sp"
+            android:textStyle="bold" />
+    </LinearLayout>
+</LinearLayout>

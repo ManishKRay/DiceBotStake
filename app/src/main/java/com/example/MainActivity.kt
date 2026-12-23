@@ -70,6 +70,7 @@ import com.example.model.BetMode
 import com.example.model.SupportedCoins
 import com.example.service.BackgroundBotService
 import com.example.service.BackgroundStatsPayload
+import com.example.service.FloatingWindowService
 import com.example.ui.components.DiceArenaCard
 import com.example.ui.components.LiveStatsCard
 import com.example.ui.components.SettingsPopoverMenu
@@ -87,6 +88,9 @@ import com.example.ui.theme.StakeDiceTheme
 import com.example.viewmodel.DiceViewModel
 
 class MainActivity : ComponentActivity() {
+    internal var onAutoSmallWindowLeave: (() -> Boolean)? = null
+    internal var skipNextUserLeave: Boolean = false
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // Compatible dark system bars across all Android versions (API 24+)
@@ -96,29 +100,86 @@ class MainActivity : ComponentActivity() {
         )
         setContent {
             StakeDiceTheme {
-                DiceBotApp()
+                DiceBotApp(
+                    onBindAutoSmallWindow = { callback -> onAutoSmallWindowLeave = callback },
+                    onSkipNextUserLeave = { skipNextUserLeave = true },
+                    onMoveTaskToBack = { moveTaskToBack(true) }
+                )
             }
         }
+    }
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (skipNextUserLeave) {
+            skipNextUserLeave = false
+            return
+        }
+        onAutoSmallWindowLeave?.invoke()
     }
 }
 
 @Composable
 fun DiceBotApp(
-    viewModel: DiceViewModel = viewModel()
+    viewModel: DiceViewModel = viewModel(),
+    onBindAutoSmallWindow: ((() -> Boolean)?) -> Unit = {},
+    onSkipNextUserLeave: () -> Unit = {},
+    onMoveTaskToBack: () -> Unit = {}
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
 
     var askedBatteryExemption by remember { mutableStateOf(false) }
+    var hasOverlayPerm by remember { mutableStateOf(FloatingWindowService.canDrawOverlay(context)) }
     val lifecycleOwner = LocalLifecycleOwner.current
 
-    // Auto-refresh balance whenever returning to the app (skip cold-start duplicate)
+    fun openOverlayPermissionScreen() {
+        onSkipNextUserLeave()
+        runCatching {
+            val intent = Intent(
+                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                Uri.parse("package:${context.packageName}")
+            )
+            context.startActivity(intent)
+        }
+    }
+
+    fun launchSmallWindow(moveToBack: Boolean = true): Boolean {
+        if (!FloatingWindowService.canDrawOverlay(context)) {
+            openOverlayPermissionScreen()
+            return false
+        }
+        FloatingWindowService.show(context, viewModel.currentFloatingWindowState())
+        if (moveToBack) {
+            onMoveTaskToBack()
+        }
+        return true
+    }
+
+    // Bind Home/Recents auto small-window hook to live toggle state
+    DisposableEffect(state.settings.smallWindowOnBack) {
+        onBindAutoSmallWindow {
+            if (state.settings.smallWindowOnBack && FloatingWindowService.canDrawOverlay(context)) {
+                FloatingWindowService.show(context, viewModel.currentFloatingWindowState())
+                true
+            } else {
+                false
+            }
+        }
+        onDispose { onBindAutoSmallWindow(null) }
+    }
+
+    // Auto-refresh balance & dismiss floating overlay whenever returning to the app
     DisposableEffect(lifecycleOwner) {
         var hasPaused = false
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_PAUSE -> hasPaused = true
-                Lifecycle.Event.ON_RESUME -> if (hasPaused) viewModel.refreshBalanceNow()
+                Lifecycle.Event.ON_RESUME -> {
+                    hasOverlayPerm = FloatingWindowService.canDrawOverlay(context)
+                    FloatingWindowService.dismiss(context)
+                    if (hasPaused) viewModel.refreshBalanceNow()
+                }
                 else -> Unit
             }
         }
@@ -203,6 +264,7 @@ fun DiceBotApp(
             }
             if (!askedBatteryExemption && !isIgnoringBatteryOptimizations(context)) {
                 askedBatteryExemption = true
+                onSkipNextUserLeave()
                 runCatching {
                     val intent = Intent(
                         Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
@@ -214,8 +276,19 @@ fun DiceBotApp(
         }
     }
 
+    val anyOverlayOpen = state.showSettingsMenu ||
+        state.showSettingsSheet ||
+        state.showWalletSheet ||
+        state.showApiLoginSheet ||
+        state.showStrategySheet ||
+        state.showStatsPopout ||
+        state.showCoinDropdown
+
     BackHandler(enabled = state.showSettingsMenu) {
         viewModel.closeSettingsMenu()
+    }
+    BackHandler(enabled = state.settings.smallWindowOnBack && !anyOverlayOpen) {
+        launchSmallWindow(moveToBack = true)
     }
 
     Box(
@@ -421,7 +494,8 @@ fun DiceBotApp(
                     onSettingsClick = viewModel::toggleSettingsMenu,
                     onToggleStatsClick = viewModel::toggleStatsVisible,
                     onToggleBalanceHidden = viewModel::toggleBalanceHidden,
-                    onBotSettingsClick = viewModel::openSettingsSheet
+                    onBotSettingsClick = viewModel::openSettingsSheet,
+                    onSmallWindowClick = { launchSmallWindow(moveToBack = true) }
                 )
             }
         }
@@ -443,6 +517,8 @@ fun DiceBotApp(
             onRefreshRates = viewModel::refreshExchangeRates,
             onUpdateBetStepFactor = viewModel::updateBetStepFactor,
             onUpdateBetStepEnabled = viewModel::updateBetStepEnabled,
+            hasOverlayPermission = hasOverlayPerm,
+            onRequestOverlayPermission = ::openOverlayPermissionScreen,
             onApplySettings = viewModel::updateSettings,
             onDismiss = viewModel::closeSettingsSheet
         )

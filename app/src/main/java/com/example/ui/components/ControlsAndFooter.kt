@@ -663,6 +663,7 @@ fun StakeBottomBar(
     onToggleStatsClick: () -> Unit,
     onToggleBalanceHidden: () -> Unit = {},
     onBotSettingsClick: () -> Unit = {},
+    onSmallWindowClick: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     Row(
@@ -719,6 +720,46 @@ fun StakeBottomBar(
                 modifier = Modifier.size(21.dp)
             )
         }
+        IconButton(
+            onClick = onSmallWindowClick,
+            modifier = Modifier.testTag("small_window_button")
+        ) {
+            SmallWindowGlyph(
+                tint = StakeTextSecondary,
+                modifier = Modifier.size(20.dp)
+            )
+        }
+    }
+}
+
+/**
+ * Crisp rounded-frame + corner mini-window glyph matching the system "Small window" icon.
+ */
+@Composable
+private fun SmallWindowGlyph(
+    tint: Color,
+    modifier: Modifier = Modifier
+) {
+    Canvas(modifier = modifier) {
+        val strokePx = 1.9.dp.toPx()
+        val inset = strokePx / 2f
+        val corner = androidx.compose.ui.geometry.CornerRadius(3.dp.toPx(), 3.dp.toPx())
+        drawRoundRect(
+            color = tint,
+            topLeft = Offset(inset, inset),
+            size = androidx.compose.ui.geometry.Size(size.width - strokePx, size.height - strokePx),
+            cornerRadius = corner,
+            style = Stroke(width = strokePx)
+        )
+        val innerW = size.width * 0.36f
+        val innerH = size.height * 0.36f
+        val pad = size.width * 0.16f
+        drawRoundRect(
+            color = tint,
+            topLeft = Offset(size.width - innerW - pad, size.height - innerH - pad),
+            size = androidx.compose.ui.geometry.Size(innerW, innerH),
+            cornerRadius = androidx.compose.ui.geometry.CornerRadius(1.5.dp.toPx(), 1.5.dp.toPx())
+        )
     }
 }
 

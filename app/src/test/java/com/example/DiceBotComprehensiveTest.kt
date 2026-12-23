@@ -28,6 +28,7 @@ import com.example.model.formatRiskPercent
 import com.example.service.BackgroundBotService
 import com.example.service.BackgroundStatsPayload
 import com.example.service.ProfitGraphBitmapRenderer
+import com.example.service.ProfitGraphPalette
 import com.example.viewmodel.DiceViewModel
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -65,6 +66,10 @@ class DiceBotComprehensiveTest {
         assertNotNull(ContextCompat.getDrawable(app, R.drawable.ic_stat_transparent))
         assertNotNull(ContextCompat.getDrawable(app, R.drawable.bg_notif_stop_btn))
         assertNotNull(ContextCompat.getDrawable(app, R.drawable.bg_notif_start_btn))
+        assertNotNull(ContextCompat.getDrawable(app, R.drawable.bg_floating_window))
+        assertNotNull(ContextCompat.getDrawable(app, R.drawable.bg_floating_pill))
+        assertNotNull(ContextCompat.getDrawable(app, R.drawable.bg_floating_step_btn))
+        assertNotNull(ContextCompat.getDrawable(app, R.drawable.bg_floating_primary_btn))
         assertNotNull(ContextCompat.getDrawable(app, R.drawable.ic_social_github))
         assertNotNull(ContextCompat.getDrawable(app, R.drawable.ic_social_instagram))
         assertNotNull(ContextCompat.getDrawable(app, R.drawable.ic_social_facebook))
@@ -130,6 +135,18 @@ class DiceBotComprehensiveTest {
         assertFalse(json.contains("E-"))
         assertTrue(json.contains("\"target\":50.5"))
         assertTrue(json.contains("\"currency\":\"btc\""))
+
+        val zeroJson = StakeApiClient.buildDiceRollPayloadJson(
+            operationName = "DiceRoll",
+            query = "mutation DiceRoll { diceRoll { id } }",
+            amount = 0.0,
+            amountDecimals = 2,
+            target = 50.5,
+            condition = RollCondition.OVER,
+            currencyApiCode = "INR",
+            identifier = "zero123"
+        )
+        assertTrue(zeroJson.contains("\"amount\":0"))
     }
 
     @Test
@@ -257,7 +274,8 @@ class DiceBotComprehensiveTest {
             stopAutoBetStreakTarget = 7,
             notifStatusIconEnabled = false,
             notifPanelEnabled = false,
-            showFlatBustIn = false
+            showFlatBustIn = false,
+            smallWindowOnBack = true
         )
         repo.saveMultiplierSettings(customSettings)
 
@@ -312,6 +330,7 @@ class DiceBotComprehensiveTest {
         assertFalse(loadedSettings.notifStatusIconEnabled)
         assertFalse(loadedSettings.notifPanelEnabled)
         assertFalse(loadedSettings.showFlatBustIn)
+        assertTrue(loadedSettings.smallWindowOnBack)
 
         val loadedAuto = repo.loadAutoBetConfig()
         assertEquals(250, loadedAuto.numberOfBets)
@@ -371,6 +390,27 @@ class DiceBotComprehensiveTest {
         )
         assertEquals(720, mixedBmp.width)
         assertEquals(260, mixedBmp.height)
+
+        // Headerless transparent-outer graph adapts cleanly for Light & Dark notification themes
+        val lightBmp = ProfitGraphBitmapRenderer.render(
+            values = listOf(0.0, -0.5, 1.25),
+            widthPx = 720,
+            heightPx = 190,
+            showHeader = false,
+            palette = ProfitGraphPalette.light()
+        )
+        assertEquals(720, lightBmp.width)
+        assertEquals(190, lightBmp.height)
+        assertEquals(0, android.graphics.Color.alpha(lightBmp.getPixel(0, 0)))
+
+        val darkBmp = ProfitGraphBitmapRenderer.render(
+            values = listOf(0.0, 0.5, -1.25),
+            widthPx = 720,
+            heightPx = 190,
+            showHeader = false,
+            palette = ProfitGraphPalette.dark()
+        )
+        assertEquals(0, android.graphics.Color.alpha(darkBmp.getPixel(0, 0)))
     }
 
     @Test
@@ -538,6 +578,9 @@ class DiceBotComprehensiveTest {
         assertTrue(restored.uiState.value.balanceHidden)
         assertTrue(restored.uiState.value.settings.instantBet)
         assertFalse(restored.uiState.value.settings.animationsEnabled)
+        val floatingState = restored.currentFloatingWindowState()
+        assertEquals("0 / 0", "${floatingState.curStreak} / ${floatingState.maxStreak}")
+        assertEquals("2×", floatingState.betStepLabel)
     }
 
     @Test

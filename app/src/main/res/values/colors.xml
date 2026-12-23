@@ -7,4 +7,19 @@
     <color name="teal_700">#FF018786</color>
     <color name="black">#FF000000</color>
     <color name="white">#FFFFFFFF</color>
+
+    <!-- Notification player palette (Light theme — auto-switches with system shade) -->
+    <color name="notif_text_primary">#FF161C24</color>
+    <color name="notif_text_secondary">#FF53606E</color>
+    <color name="notif_profit_positive">#FF008F01</color>
+    <color name="notif_profit_negative">#FFC81038</color>
+    <color name="notif_streak_warn">#FF9E6400</color>
+    <color name="notif_chart_well_bg">#10000000</color>
+    <color name="notif_chart_border">#1E000000</color>
+    <color name="notif_chart_zero_line">#33000000</color>
+    <color name="notif_chart_idle_line">#3D000000</color>
+    <color name="notif_green_fill_top">#8800B84D</color>
+    <color name="notif_green_fill_bottom">#1000B84D</color>
+    <color name="notif_red_fill_top">#14E9113C</color>
+    <color name="notif_red_fill_bottom">#72E9113C</color>
 </resources>

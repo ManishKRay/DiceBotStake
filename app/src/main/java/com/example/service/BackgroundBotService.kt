@@ -255,6 +255,12 @@ class BackgroundBotService : Service() {
             )
         }
 
+        private fun isNightMode(context: Context): Boolean {
+            val uiMode = context.resources.configuration.uiMode and
+                android.content.res.Configuration.UI_MODE_NIGHT_MASK
+            return uiMode == android.content.res.Configuration.UI_MODE_NIGHT_YES
+        }
+
         private fun buildCoreNotification(
             context: Context,
             payload: BackgroundStatsPayload,
@@ -266,24 +272,34 @@ class BackgroundBotService : Service() {
             actionPending: PendingIntent
         ): Notification {
             val isRunning = payload.isAutoRunning
-            val accentColor = if (payload.isPositive) 0xFF00E701.toInt() else 0xFFFF4B6B.toInt()
-            val dotColor = if (isRunning) accentColor else 0xFF8196A8.toInt()
-            val headerTitle = if (isRunning) payload.title else "Stake • Paused"
-            val subText = if (isRunning) "Live AutoBet" else "Paused • Tap Start"
+            val profitColorRes = if (payload.isPositive) {
+                R.color.notif_profit_positive
+            } else {
+                R.color.notif_profit_negative
+            }
+            val profitColor = ContextCompat.getColor(context, profitColorRes)
+            val streakColor = ContextCompat.getColor(
+                context,
+                if (payload.curStreak > 0) R.color.notif_streak_warn else R.color.notif_text_secondary
+            )
+            val subText: String? = if (isRunning) null else "Paused"
             val compactBtnText = if (isRunning) "■ STOP" else "▶ START"
             val expandedBtnText = if (isRunning) "■  STOP AUTOBET" else "▶  START AUTOBET"
             val btnBgRes = if (isRunning) R.drawable.bg_notif_stop_btn else R.drawable.bg_notif_start_btn
             val actionLabel = if (isRunning) "Stop Autobet" else "Start Autobet"
 
             val profitLabel = "${payload.profitText} ${payload.coinCode}"
-            val compactStats = "${payload.wins}W/${payload.losses}L • Bet ${payload.betAmountText} • Bal ${payload.balanceText}"
-            val expandedStats = "${payload.wins}W/${payload.losses}L • Bet ${payload.betAmountText} • Grey ${payload.curStreak} (Max ${payload.maxStreak}) • Bal ${payload.balanceText} • Wag ${payload.wageredText}"
+            val compactWl = "${payload.wins}W / ${payload.losses}L"
+            val compactStats = "Bet ${payload.betAmountText} • Bal ${payload.balanceText} • Grey ${payload.curStreak}"
+            val expandedStats = "Bet ${payload.betAmountText} • Bal ${payload.balanceText} • Wag ${payload.wageredText}"
+            val expandedWl = "W ${payload.wins} / L ${payload.losses}"
+            val expandedStreak = "Grey ${payload.curStreak} (Max ${payload.maxStreak})"
+            val extraText = "${payload.wins}W/${payload.losses}L • Bet ${payload.betAmountText} • Bal ${payload.balanceText}"
 
             val compactViews = RemoteViews(context.packageName, R.layout.notif_autobet_compact).apply {
-                setTextColor(R.id.notif_live_dot, dotColor)
-                setTextViewText(R.id.notif_compact_title, if (isRunning) "Stake" else "Paused")
                 setTextViewText(R.id.notif_compact_profit, profitLabel)
-                setTextColor(R.id.notif_compact_profit, accentColor)
+                setTextColor(R.id.notif_compact_profit, profitColor)
+                setTextViewText(R.id.notif_compact_wl, compactWl)
                 setTextViewText(R.id.notif_compact_stats, compactStats)
                 setTextViewText(R.id.notif_compact_stop, compactBtnText)
                 setInt(R.id.notif_compact_stop, "setBackgroundResource", btnBgRes)
@@ -291,11 +307,12 @@ class BackgroundBotService : Service() {
             }
 
             val expandedViews = RemoteViews(context.packageName, R.layout.notif_autobet_expanded).apply {
-                setTextColor(R.id.notif_exp_dot, dotColor)
-                setTextViewText(R.id.notif_exp_title, headerTitle)
                 setTextViewText(R.id.notif_exp_profit, profitLabel)
-                setTextColor(R.id.notif_exp_profit, accentColor)
+                setTextColor(R.id.notif_exp_profit, profitColor)
                 setTextViewText(R.id.notif_exp_stats, expandedStats)
+                setTextViewText(R.id.notif_exp_wl, expandedWl)
+                setTextViewText(R.id.notif_exp_streak, expandedStreak)
+                setTextColor(R.id.notif_exp_streak, streakColor)
                 setImageViewBitmap(R.id.notif_exp_graph, graphBitmap)
                 setTextViewText(R.id.notif_exp_stop, expandedBtnText)
                 setInt(R.id.notif_exp_stop, "setBackgroundResource", btnBgRes)
@@ -306,8 +323,8 @@ class BackgroundBotService : Service() {
                 .setSmallIcon(smallIconRes)
                 .setColor(STAKE_NOTIF_ACCENT_COLOR)
                 .setContentTitle("Stake • $profitLabel")
-                .setContentText(compactStats)
-                .setSubText(subText)
+                .setContentText(extraText)
+                .apply { if (subText != null) setSubText(subText) }
                 .setCustomContentView(compactViews)
                 .setCustomBigContentView(expandedViews)
                 .setStyle(NotificationCompat.DecoratedCustomViewStyle())
@@ -376,16 +393,15 @@ class BackgroundBotService : Service() {
 
             val isRunning = payload.isAutoRunning
             val actionLabel = if (isRunning) "Stop Autobet" else "Start Autobet"
-            val subText = if (isRunning) "Live AutoBet" else "Paused • Tap Start"
+            val subText: String? = if (isRunning) null else "Paused"
+            val palette = if (isNightMode(context)) ProfitGraphPalette.dark() else ProfitGraphPalette.light()
 
             val graphBitmap: Bitmap = ProfitGraphBitmapRenderer.render(
                 values = payload.profitHistory,
-                profitText = "${payload.profitText} ${payload.coinCode}",
-                isPositive = payload.isPositive,
-                wins = payload.wins,
-                losses = payload.losses,
-                curStreak = payload.curStreak,
-                maxStreak = payload.maxStreak
+                widthPx = 720,
+                heightPx = 190,
+                showHeader = false,
+                palette = palette
             )
             val channelId = if (payload.showStatusIcon) CHANNEL_ID else CHANNEL_QUIET_ID
             val smallIconRes = if (payload.showStatusIcon) R.drawable.ic_stat_s_logo else R.drawable.ic_stat_transparent
@@ -407,7 +423,7 @@ class BackgroundBotService : Service() {
                 .setColor(STAKE_NOTIF_ACCENT_COLOR)
                 .setContentTitle(publicVersion.extras.getString(Notification.EXTRA_TITLE))
                 .setContentText(publicVersion.extras.getString(Notification.EXTRA_TEXT))
-                .setSubText(subText)
+                .apply { if (subText != null) setSubText(subText) }
                 .setCustomContentView(publicVersion.contentView)
                 .setCustomBigContentView(publicVersion.bigContentView)
                 .setStyle(NotificationCompat.DecoratedCustomViewStyle())

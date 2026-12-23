@@ -56,6 +56,7 @@ class SettingsRepository(context: Context) {
             .putBoolean(KEY_NOTIF_PANEL, settings.notifPanelEnabled)
             .putBoolean(KEY_SHOW_FLAT_BUST_IN, settings.showFlatBustIn)
             .putString(KEY_DISPLAY_CURRENCY, settings.displayCurrency.name)
+            .putBoolean(KEY_SMALL_WINDOW_ON_BACK, settings.smallWindowOnBack)
             .apply()
     }
 
@@ -113,7 +114,8 @@ class SettingsRepository(context: Context) {
             notifStatusIconEnabled = prefs.getBoolean(KEY_NOTIF_STATUS_ICON, true),
             notifPanelEnabled = prefs.getBoolean(KEY_NOTIF_PANEL, true),
             showFlatBustIn = prefs.getBoolean(KEY_SHOW_FLAT_BUST_IN, true),
-            displayCurrency = DisplayCurrency.fromCode(prefs.getString(KEY_DISPLAY_CURRENCY, DisplayCurrency.INR.name))
+            displayCurrency = DisplayCurrency.fromCode(prefs.getString(KEY_DISPLAY_CURRENCY, DisplayCurrency.INR.name)),
+            smallWindowOnBack = prefs.getBoolean(KEY_SMALL_WINDOW_ON_BACK, false)
         )
     }
 
@@ -318,6 +320,7 @@ class SettingsRepository(context: Context) {
         const val KEY_NOTIF_PANEL = "notif_panel"
         const val KEY_SHOW_FLAT_BUST_IN = "show_flat_bust_in"
         const val KEY_DISPLAY_CURRENCY = "display_currency"
+        const val KEY_SMALL_WINDOW_ON_BACK = "small_window_on_back"
         const val KEY_EXCHANGE_RATES_JSON = "exchange_rates_json"
         const val KEY_AUTO_NUM_BETS = "auto_num_bets"
         const val KEY_AUTO_ADV_ENABLED = "auto_adv_enabled"

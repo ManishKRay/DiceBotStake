@@ -10,96 +10,140 @@ import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
 
+data class ProfitGraphPalette(
+    val outerBgColor: Int = Color.TRANSPARENT,
+    val wellBgColor: Int = Color.argb(26, 255, 255, 255),
+    val borderColor: Int = Color.argb(36, 255, 255, 255),
+    val zeroLineColor: Int = Color.argb(64, 255, 255, 255),
+    val idleLineColor: Int = Color.argb(74, 255, 255, 255),
+    val greenLine: Int = Color.parseColor("#00E701"),
+    val greenFillTop: Int = Color.argb(153, 0, 200, 83),
+    val greenFillBottom: Int = Color.argb(20, 0, 200, 83),
+    val redLine: Int = Color.parseColor("#FF4B6B"),
+    val redFillTop: Int = Color.argb(22, 233, 17, 60),
+    val redFillBottom: Int = Color.argb(136, 233, 17, 60),
+    val textPrimary: Int = Color.parseColor("#F2F5F8"),
+    val textMuted: Int = Color.parseColor("#B0B8C4"),
+    val streakWarn: Int = Color.parseColor("#F5B041")
+) {
+    companion object {
+        fun light(): ProfitGraphPalette = ProfitGraphPalette(
+            outerBgColor = Color.TRANSPARENT,
+            wellBgColor = Color.argb(16, 0, 0, 0),
+            borderColor = Color.argb(30, 0, 0, 0),
+            zeroLineColor = Color.argb(51, 0, 0, 0),
+            idleLineColor = Color.argb(61, 0, 0, 0),
+            greenLine = Color.parseColor("#008F01"),
+            greenFillTop = Color.argb(136, 0, 184, 77),
+            greenFillBottom = Color.argb(16, 0, 184, 77),
+            redLine = Color.parseColor("#C81038"),
+            redFillTop = Color.argb(20, 233, 17, 60),
+            redFillBottom = Color.argb(114, 233, 17, 60),
+            textPrimary = Color.parseColor("#161C24"),
+            textMuted = Color.parseColor("#53606E"),
+            streakWarn = Color.parseColor("#9E6400")
+        )
+
+        fun dark(): ProfitGraphPalette = ProfitGraphPalette()
+
+        fun stakeFloatingCard(): ProfitGraphPalette = ProfitGraphPalette(
+            outerBgColor = Color.TRANSPARENT,
+            wellBgColor = Color.parseColor("#0B1822"),
+            borderColor = Color.parseColor("#2A4150"),
+            zeroLineColor = Color.parseColor("#3B5566"),
+            idleLineColor = Color.parseColor("#4D6575"),
+            greenLine = Color.parseColor("#00E701"),
+            greenFillTop = Color.argb(175, 0, 139, 109),
+            greenFillBottom = Color.argb(60, 0, 91, 79),
+            redLine = Color.parseColor("#E9113C"),
+            redFillTop = Color.argb(50, 107, 20, 44),
+            redFillBottom = Color.argb(180, 142, 20, 52),
+            textPrimary = Color.parseColor("#FFFFFF"),
+            textMuted = Color.parseColor("#9DB2C0"),
+            streakWarn = Color.parseColor("#F5B041")
+        )
+    }
+}
+
 /**
- * Renders the live session profit curve as a crisp dark-mode Bitmap suitable for
- * Android NotificationCompat.BigPictureStyle in both the notification shade and lock screen.
+ * Renders the live session profit curve onto a transparent-outer Bitmap so it blends seamlessly
+ * into both Light and Dark system notification panels (and the Stake floating small window).
  */
 object ProfitGraphBitmapRenderer {
 
-    private val BG_COLOR = Color.parseColor("#0F212E")
-    private val INNER_BG_COLOR = Color.parseColor("#0B1822")
-    private val BORDER_COLOR = Color.parseColor("#2A4150")
-    private val ZERO_LINE_COLOR = Color.parseColor("#3B5566")
-    private val IDLE_LINE_COLOR = Color.parseColor("#4D6575")
-    private val GREEN_LINE = Color.parseColor("#00E701")
-    private val GREEN_FILL_TOP = Color.argb(190, 0, 139, 109)
-    private val GREEN_FILL_BOTTOM = Color.argb(120, 0, 91, 79)
-    private val RED_LINE = Color.parseColor("#E9113C")
-    private val RED_FILL_TOP = Color.argb(135, 107, 20, 44)
-    private val RED_FILL_BOTTOM = Color.argb(195, 142, 20, 52)
-    private val TEXT_PRIMARY = Color.parseColor("#FFFFFF")
-    private val TEXT_MUTED = Color.parseColor("#9DB2C0")
-    private val AMBER = Color.parseColor("#F5B041")
-
     fun render(
         values: List<Double>,
-        profitText: String,
-        isPositive: Boolean,
-        wins: Int,
-        losses: Int,
-        curStreak: Int,
-        maxStreak: Int,
+        profitText: String = "",
+        isPositive: Boolean = true,
+        wins: Int = 0,
+        losses: Int = 0,
+        curStreak: Int = 0,
+        maxStreak: Int = 0,
         widthPx: Int = 720,
-        heightPx: Int = 260
+        heightPx: Int = 260,
+        showHeader: Boolean = true,
+        palette: ProfitGraphPalette = ProfitGraphPalette.dark()
     ): Bitmap {
-        val safeW = widthPx.coerceAtLeast(160)
-        val safeH = heightPx.coerceAtLeast(90)
+        val safeW = widthPx.coerceAtLeast(140)
+        val safeH = heightPx.coerceAtLeast(70)
         val bitmap = Bitmap.createBitmap(safeW, safeH, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
 
-        // Outer card
-        val outerRect = RectF(0f, 0f, safeW.toFloat(), safeH.toFloat())
-        val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = BG_COLOR }
-        canvas.drawRoundRect(outerRect, 20f, 20f, bgPaint)
+        if (palette.outerBgColor != Color.TRANSPARENT) {
+            val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = palette.outerBgColor }
+            canvas.drawRoundRect(RectF(0f, 0f, safeW.toFloat(), safeH.toFloat()), 16f, 16f, bgPaint)
+        }
+
+        val padX = if (showHeader) 20f else 2f
+        val chartTop = if (showHeader) {
+            val headerLabelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = palette.textMuted
+                textSize = 20f
+                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            }
+            val profitPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = if (isPositive) palette.greenLine else palette.redLine
+                textSize = 26f
+                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            }
+            val rightStatPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = palette.textPrimary
+                textSize = 21f
+                textAlign = Paint.Align.RIGHT
+                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            }
+            val rightSubPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = if (curStreak > 0) palette.streakWarn else palette.textMuted
+                textSize = 19f
+                textAlign = Paint.Align.RIGHT
+                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            }
+            canvas.drawText("PROFIT", padX, 34f, headerLabelPaint)
+            canvas.drawText(profitText, padX, 64f, profitPaint)
+            canvas.drawText("W $wins  /  L $losses", safeW - padX, 36f, rightStatPaint)
+            canvas.drawText("Grey $curStreak (Max $maxStreak)", safeW - padX, 64f, rightSubPaint)
+            80f
+        } else {
+            2f
+        }
+
+        val chartLeft = padX
+        val chartRight = safeW - padX
+        val chartBottom = if (showHeader) safeH - 12f else safeH - 2f
+        val chartRect = RectF(chartLeft, chartTop, chartRight, chartBottom)
+        val cornerRadius = if (showHeader) 14f else 18f
+
+        val innerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = palette.wellBgColor }
+        canvas.drawRoundRect(chartRect, cornerRadius, cornerRadius, innerPaint)
 
         val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = BORDER_COLOR
+            color = palette.borderColor
             style = Paint.Style.STROKE
             strokeWidth = 2f
         }
-        canvas.drawRoundRect(RectF(1f, 1f, safeW - 1f, safeH - 1f), 20f, 20f, borderPaint)
-
-        // Header stats inside card
-        val padX = 24f
-        val headerLabelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = TEXT_MUTED
-            textSize = 20f
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-        }
-        val profitPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = if (isPositive) GREEN_LINE else RED_LINE
-            textSize = 26f
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-        }
-        val rightStatPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = TEXT_PRIMARY
-            textSize = 21f
-            textAlign = Paint.Align.RIGHT
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-        }
-        val rightSubPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = if (curStreak > 0) AMBER else TEXT_MUTED
-            textSize = 19f
-            textAlign = Paint.Align.RIGHT
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-        }
-
-        canvas.drawText("PROFIT", padX, 34f, headerLabelPaint)
-        canvas.drawText(profitText, padX, 64f, profitPaint)
-        canvas.drawText("W $wins  /  L $losses", safeW - padX, 36f, rightStatPaint)
-        canvas.drawText("Grey $curStreak (Max $maxStreak)", safeW - padX, 64f, rightSubPaint)
-
-        // Inner chart well
-        val chartLeft = padX
-        val chartTop = 80f
-        val chartRight = safeW - padX
-        val chartBottom = safeH - 18f
-        val chartRect = RectF(chartLeft, chartTop, chartRight, chartBottom)
-        val innerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = INNER_BG_COLOR }
-        canvas.drawRoundRect(chartRect, 14f, 14f, innerPaint)
+        canvas.drawRoundRect(chartRect, cornerRadius, cornerRadius, borderPaint)
 
         val innerW = (chartRight - chartLeft).coerceAtLeast(10f)
-        val innerH = (chartBottom - chartTop).coerceAtLeast(10f)
         val plotTop = chartTop + 14f
         val plotBottom = chartBottom - 14f
         val plotH = (plotBottom - plotTop).coerceAtLeast(10f)
@@ -107,12 +151,12 @@ object ProfitGraphBitmapRenderer {
         val series = if (values.isEmpty()) listOf(0.0) else values
         if (series.size <= 1 || series.all { it == 0.0 }) {
             val idlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = IDLE_LINE_COLOR
+                color = palette.idleLineColor
                 strokeWidth = 4f
                 strokeCap = Paint.Cap.ROUND
             }
-            val y = chartBottom - 22f
-            canvas.drawLine(chartLeft + 14f, y, chartRight - 14f, y, idlePaint)
+            val y = (plotTop + plotBottom) * 0.5f
+            canvas.drawLine(chartLeft + 16f, y, chartRight - 16f, y, idlePaint)
             return bitmap
         }
 
@@ -149,6 +193,12 @@ object ProfitGraphBitmapRenderer {
         fillPath.lineTo(originX + (series.size - 1) * stepX, zeroY)
         fillPath.close()
 
+        val clipPath = Path().apply {
+            addRoundRect(chartRect, cornerRadius, cornerRadius, Path.Direction.CW)
+        }
+        canvas.save()
+        canvas.clipPath(clipPath)
+
         val lineStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
             strokeWidth = 4.5f
@@ -162,12 +212,12 @@ object ProfitGraphBitmapRenderer {
         val greenFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             shader = LinearGradient(
                 0f, plotTop, 0f, zeroY,
-                GREEN_FILL_TOP, GREEN_FILL_BOTTOM,
+                palette.greenFillTop, palette.greenFillBottom,
                 Shader.TileMode.CLAMP
             )
         }
         canvas.drawPath(fillPath, greenFill)
-        lineStroke.color = GREEN_LINE
+        lineStroke.color = palette.greenLine
         canvas.drawPath(linePath, lineStroke)
         canvas.restore()
 
@@ -178,22 +228,23 @@ object ProfitGraphBitmapRenderer {
             val redFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 shader = LinearGradient(
                     0f, zeroY, 0f, plotBottom,
-                    RED_FILL_TOP, RED_FILL_BOTTOM,
+                    palette.redFillTop, palette.redFillBottom,
                     Shader.TileMode.CLAMP
                 )
             }
             canvas.drawPath(fillPath, redFill)
-            lineStroke.color = RED_LINE
+            lineStroke.color = palette.redLine
             canvas.drawPath(linePath, lineStroke)
             canvas.restore()
         }
 
         // Zero baseline
         val zeroPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = ZERO_LINE_COLOR
+            color = palette.zeroLineColor
             strokeWidth = 2f
         }
         canvas.drawLine(originX, zeroY, chartRight - 12f, zeroY, zeroPaint)
+        canvas.restore()
 
         return bitmap
     }
