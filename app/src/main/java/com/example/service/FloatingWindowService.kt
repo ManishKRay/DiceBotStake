@@ -77,7 +77,8 @@ data class FloatingWindowState(
     val showResetStatsButton: Boolean = true,
     val iconShowWL: Boolean = true,
     val iconShowBetProfit: Boolean = true,
-    val iconShowBalance: Boolean = true
+    val iconShowBalance: Boolean = true,
+    val hideInScreenshots: Boolean = true
 )
 
 sealed interface FloatingWindowAction {
@@ -110,8 +111,12 @@ class FloatingWindowService : Service() {
     private var expandedParams: WindowManager.LayoutParams? = null
     private var logoParams: WindowManager.LayoutParams? = null
     private var snapAnimator: ValueAnimator? = null
+    private var betPulseAnimator: ValueAnimator? = null
     private var isDockedAsLogo: Boolean = false
     private var isEditingBet: Boolean = false
+    private var lastGraphKey: String = ""
+    private var lastRollsKey: List<FloatingRollBadge>? = null
+    private var lastLogoKey: String = ""
 
     private val prefs by lazy {
         getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -205,14 +210,19 @@ class FloatingWindowService : Service() {
         val maxX = (screenWidth() - widthPx).coerceAtLeast(0)
         val maxY = (screenHeight() - (220f * d).toInt()).coerceAtLeast(0)
 
+        val baseFlags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+            WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
+        val initialFlags = if (_windowState.value.hideInScreenshots) {
+            baseFlags or WindowManager.LayoutParams.FLAG_SECURE
+        } else {
+            baseFlags
+        }
         val params = WindowManager.LayoutParams(
             widthPx,
             WindowManager.LayoutParams.WRAP_CONTENT,
             overlayWindowType(),
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_SECURE or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            initialFlags,
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
@@ -249,9 +259,17 @@ class FloatingWindowService : Service() {
             exitBetEditMode(applyValue = false)
             stopSelf()
         }
-        root.findViewById<View>(R.id.floating_btn_manual_bet)?.setOnClickListener {
+        root.findViewById<View>(R.id.floating_btn_manual_bet)?.setOnClickListener { btn ->
             if (isEditingBet) exitBetEditMode(applyValue = true)
-            _actions.tryEmit(FloatingWindowAction.ManualBetClick)
+            if (!_windowState.value.isAutoRunning && !_windowState.value.isRolling) {
+                btn.animate().cancel()
+                btn.scaleX = 0.93f
+                btn.scaleY = 0.93f
+                btn.animate().scaleX(1f).scaleY(1f).setDuration(140L)
+                    .setInterpolator(DecelerateInterpolator())
+                    .start()
+                _actions.tryEmit(FloatingWindowAction.ManualBetClick)
+            }
         }
         root.findViewById<View>(R.id.floating_btn_primary)?.setOnClickListener {
             if (isEditingBet) exitBetEditMode(applyValue = true)
@@ -609,13 +627,18 @@ class FloatingWindowService : Service() {
         val startX = if (dockOnRight) (screenWidth() - estW - edgeInset).coerceAtLeast(0) else edgeInset
         val safeY = targetY.coerceIn((36f * d).toInt(), (screenHeight() - estH - (48f * d).toInt()).coerceAtLeast(36))
 
+        val miniBaseFlags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+        val miniFlags = if (_windowState.value.hideInScreenshots) {
+            miniBaseFlags or WindowManager.LayoutParams.FLAG_SECURE
+        } else {
+            miniBaseFlags
+        }
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
             overlayWindowType(),
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_SECURE or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            miniFlags,
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
@@ -820,25 +843,32 @@ class FloatingWindowService : Service() {
         val lossBgColor = Color.parseColor("#2F4553")
 
         logoBubbleView?.let { bubble ->
-            bindLogoBubble(bubble, state)
-            logoParams?.let { lp ->
-                val dockRight = prefs.getBoolean(KEY_DOCK_RIGHT, true)
-                if (dockRight) {
-                    bubble.measure(
-                        View.MeasureSpec.makeMeasureSpec(screenWidth(), View.MeasureSpec.AT_MOST),
-                        View.MeasureSpec.makeMeasureSpec(screenHeight(), View.MeasureSpec.AT_MOST)
-                    )
-                    val edgeInset = (4f * density()).toInt()
-                    val targetX = (screenWidth() - bubble.measuredWidth - edgeInset).coerceAtLeast(0)
-                    if (lp.x != targetX) {
-                        lp.x = targetX
-                        runCatching { windowManager?.updateViewLayout(bubble, lp) }
+            syncScreenshotFlag(bubble, logoParams, state.hideInScreenshots)
+            val isActive = state.isAutoRunning || state.isRolling
+            val logoKey = "$isActive|${state.wins}|${state.losses}|${state.betAmountText}|${state.profitText}|${state.compactBalanceText}|${state.iconShowWL}|${state.iconShowBetProfit}|${state.iconShowBalance}"
+            if (logoKey != lastLogoKey) {
+                lastLogoKey = logoKey
+                bindLogoBubble(bubble, state)
+                logoParams?.let { lp ->
+                    val dockRight = prefs.getBoolean(KEY_DOCK_RIGHT, true)
+                    if (dockRight) {
+                        bubble.measure(
+                            View.MeasureSpec.makeMeasureSpec(screenWidth(), View.MeasureSpec.AT_MOST),
+                            View.MeasureSpec.makeMeasureSpec(screenHeight(), View.MeasureSpec.AT_MOST)
+                        )
+                        val edgeInset = (4f * density()).toInt()
+                        val targetX = (screenWidth() - bubble.measuredWidth - edgeInset).coerceAtLeast(0)
+                        if (lp.x != targetX) {
+                            lp.x = targetX
+                            runCatching { windowManager?.updateViewLayout(bubble, lp) }
+                        }
                     }
                 }
             }
         }
 
         expandedView?.let { view ->
+            syncScreenshotFlag(view, expandedParams, state.hideInScreenshots)
             view.findViewById<TextView>(R.id.floating_streak_badge)?.apply {
                 text = "${state.curStreak}/${state.maxStreak}"
                 setTextColor(if (state.curStreak >= 5) Color.parseColor("#FF4B6B") else Color.WHITE)
@@ -857,49 +887,56 @@ class FloatingWindowService : Service() {
                 )
             }
 
-            val rollIds = listOf(
-                R.id.floating_roll_0,
-                R.id.floating_roll_1,
-                R.id.floating_roll_2,
-                R.id.floating_roll_3,
-                R.id.floating_roll_4
-            )
             val displayRolls = state.recentRolls.takeLast(5)
-            rollIds.forEachIndexed { idx, id ->
-                val tv = view.findViewById<TextView>(id) ?: return@forEachIndexed
-                val badge = displayRolls.getOrNull(idx)
-                val bg = GradientDrawable().apply {
-                    shape = GradientDrawable.RECTANGLE
-                    cornerRadius = 6f * density()
-                    setColor(
-                        when {
-                            badge == null -> Color.parseColor("#0F212E")
-                            badge.isWin -> winBgColor
-                            else -> lossBgColor
-                        }
-                    )
-                }
-                tv.background = bg
-                if (badge == null) {
-                    tv.text = "—"
-                    tv.setTextColor(Color.parseColor("#B1BAD3"))
-                } else {
-                    tv.text = badge.text
-                    tv.setTextColor(if (badge.isWin) Color.parseColor("#051B0B") else Color.WHITE)
+            if (displayRolls != lastRollsKey) {
+                lastRollsKey = displayRolls
+                val rollIds = listOf(
+                    R.id.floating_roll_0,
+                    R.id.floating_roll_1,
+                    R.id.floating_roll_2,
+                    R.id.floating_roll_3,
+                    R.id.floating_roll_4
+                )
+                rollIds.forEachIndexed { idx, id ->
+                    val tv = view.findViewById<TextView>(id) ?: return@forEachIndexed
+                    val badge = displayRolls.getOrNull(idx)
+                    val bg = GradientDrawable().apply {
+                        shape = GradientDrawable.RECTANGLE
+                        cornerRadius = 6f * density()
+                        setColor(
+                            when {
+                                badge == null -> Color.parseColor("#0F212E")
+                                badge.isWin -> winBgColor
+                                else -> lossBgColor
+                            }
+                        )
+                    }
+                    tv.background = bg
+                    if (badge == null) {
+                        tv.text = "—"
+                        tv.setTextColor(Color.parseColor("#B1BAD3"))
+                    } else {
+                        tv.text = badge.text
+                        tv.setTextColor(if (badge.isWin) Color.parseColor("#051B0B") else Color.WHITE)
+                    }
                 }
             }
 
             val graphView = view.findViewById<ImageView>(R.id.floating_graph)
             val targetW = ((expandedParams?.width ?: defaultWidthPx()) * 2).coerceIn(320, 900)
             val targetH = ((graphView?.layoutParams?.height ?: (64f * density()).toInt()) * 2).coerceIn(100, 320)
-            val bmp = ProfitGraphBitmapRenderer.render(
-                values = state.profitHistory,
-                widthPx = targetW,
-                heightPx = targetH,
-                showHeader = false,
-                palette = ProfitGraphPalette.stakeFloatingCard()
-            )
-            graphView?.setImageBitmap(bmp)
+            val graphKey = "${state.profitHistory.size}|${state.profitHistory.lastOrNull()}|$targetW|$targetH"
+            if (graphKey != lastGraphKey) {
+                lastGraphKey = graphKey
+                val bmp = ProfitGraphBitmapRenderer.render(
+                    values = state.profitHistory,
+                    widthPx = targetW,
+                    heightPx = targetH,
+                    showHeader = false,
+                    palette = ProfitGraphPalette.stakeFloatingCard()
+                )
+                graphView?.setImageBitmap(bmp)
+            }
 
             view.findViewById<TextView>(R.id.floating_profit_text)?.apply {
                 text = "Profit ${state.profitText}"
@@ -913,12 +950,11 @@ class FloatingWindowService : Service() {
             view.findViewById<View>(R.id.floating_btn_reset_stats)?.visibility =
                 if (state.showResetStatsButton) View.VISIBLE else View.GONE
 
-            // Equal-size Manual Bet button + Start/Stop Auto button
+            // Equal-size Manual Bet button (always "Bet" — NO 3 dots, smooth pulse animation while rolling)
             view.findViewById<TextView>(R.id.floating_btn_manual_bet)?.apply {
-                val enabled = !state.isAutoRunning && !state.isRolling
-                isEnabled = enabled
-                alpha = if (enabled) 1f else 0.45f
-                text = if (state.isRolling && !state.isAutoRunning) "..." else "Bet"
+                text = "Bet"
+                isEnabled = !state.isAutoRunning
+                updateManualBetAnimation(this, isRolling = state.isRolling && !state.isAutoRunning, isAutoRunning = state.isAutoRunning)
             }
             view.findViewById<TextView>(R.id.floating_btn_primary)?.apply {
                 if (state.isAutoRunning) {
@@ -942,7 +978,63 @@ class FloatingWindowService : Service() {
         }
     }
 
+    private fun syncScreenshotFlag(
+        view: View,
+        params: WindowManager.LayoutParams?,
+        hide: Boolean
+    ) {
+        params ?: return
+        val hasFlag = (params.flags and WindowManager.LayoutParams.FLAG_SECURE) != 0
+        if (hasFlag == hide) return
+        params.flags = if (hide) {
+            params.flags or WindowManager.LayoutParams.FLAG_SECURE
+        } else {
+            params.flags and WindowManager.LayoutParams.FLAG_SECURE.inv()
+        }
+        runCatching { windowManager?.updateViewLayout(view, params) }
+    }
+
+    private fun updateManualBetAnimation(btn: View, isRolling: Boolean, isAutoRunning: Boolean) {
+        if (isAutoRunning) {
+            betPulseAnimator?.cancel()
+            betPulseAnimator = null
+            btn.animate().cancel()
+            btn.alpha = 0.45f
+            btn.scaleX = 1f
+            btn.scaleY = 1f
+            return
+        }
+        if (isRolling) {
+            if (betPulseAnimator?.isRunning != true) {
+                betPulseAnimator = ValueAnimator.ofFloat(1f, 0.78f).apply {
+                    duration = 280L
+                    repeatMode = ValueAnimator.REVERSE
+                    repeatCount = ValueAnimator.INFINITE
+                    interpolator = DecelerateInterpolator()
+                    addUpdateListener { anim ->
+                        val v = anim.animatedValue as Float
+                        btn.alpha = v
+                        val s = 0.96f + (v - 0.78f) * (0.04f / 0.22f)
+                        btn.scaleX = s
+                        btn.scaleY = s
+                    }
+                    start()
+                }
+            }
+        } else {
+            betPulseAnimator?.cancel()
+            betPulseAnimator = null
+            btn.animate().cancel()
+            btn.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(110L).start()
+        }
+    }
+
     private fun removeAllViews() {
+        betPulseAnimator?.cancel()
+        betPulseAnimator = null
+        lastGraphKey = ""
+        lastRollsKey = null
+        lastLogoKey = ""
         val wm = windowManager
         expandedView?.let { v -> runCatching { wm?.removeView(v) } }
         logoBubbleView?.let { v -> runCatching { wm?.removeView(v) } }
@@ -967,7 +1059,7 @@ class FloatingWindowService : Service() {
         private val _windowState = MutableStateFlow(FloatingWindowState())
         val windowState: StateFlow<FloatingWindowState> = _windowState.asStateFlow()
 
-        private val _actions = MutableSharedFlow<FloatingWindowAction>(extraBufferCapacity = 4)
+        private val _actions = MutableSharedFlow<FloatingWindowAction>(extraBufferCapacity = 16)
         val actions: SharedFlow<FloatingWindowAction> = _actions.asSharedFlow()
 
         internal fun clampWindowWidth(rawWidthPx: Int, minWidthPx: Int, maxWidthPx: Int): Int {

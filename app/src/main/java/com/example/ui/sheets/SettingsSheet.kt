@@ -716,6 +716,19 @@ fun SettingsBottomSheet(
                 ) { checked ->
                     patch { it.copy(floatingIconShowBalance = checked) }
                 }
+                ToggleRow(
+                    label = "Hide Floating Window in Screenshots",
+                    checked = settings.floatingHideInScreenshots,
+                    modifier = Modifier.testTag("settings_hide_screenshot_toggle")
+                ) { checked ->
+                    patch { it.copy(floatingHideInScreenshots = checked) }
+                }
+                Text(
+                    text = "Keeps screenshots allowed in other apps (e.g., OneDrive) while hiding the Stake logo/window. Turn off if your phone blocks screenshots with overlays.",
+                    color = StakeTextMuted,
+                    fontFamily = InterFontFamily,
+                    fontSize = 10.5.sp
+                )
                 Spacer(modifier = Modifier.height(6.dp))
                 Row(
                     modifier = Modifier

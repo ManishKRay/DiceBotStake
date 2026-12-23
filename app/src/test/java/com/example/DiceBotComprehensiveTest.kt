@@ -286,7 +286,8 @@ class DiceBotComprehensiveTest {
             floatingResetStatsEnabled = false,
             floatingIconShowWL = false,
             floatingIconShowBetProfit = false,
-            floatingIconShowBalance = false
+            floatingIconShowBalance = false,
+            floatingHideInScreenshots = false
         )
         repo.saveMultiplierSettings(customSettings)
 
@@ -346,6 +347,7 @@ class DiceBotComprehensiveTest {
         assertFalse(loadedSettings.floatingIconShowWL)
         assertFalse(loadedSettings.floatingIconShowBetProfit)
         assertFalse(loadedSettings.floatingIconShowBalance)
+        assertFalse(loadedSettings.floatingHideInScreenshots)
 
         val loadedAuto = repo.loadAutoBetConfig()
         assertEquals(250, loadedAuto.numberOfBets)

@@ -101,7 +101,8 @@ data class MultiplierSettings(
     val floatingResetStatsEnabled: Boolean = true,  // Show Reset Stats button in floating window
     val floatingIconShowWL: Boolean = true,         // Show W/L inside minimized floating icon
     val floatingIconShowBetProfit: Boolean = true,  // Show Bet / Profit inside minimized floating icon
-    val floatingIconShowBalance: Boolean = true     // Show Balance inside minimized floating icon
+    val floatingIconShowBalance: Boolean = true,    // Show Balance inside minimized floating icon
+    val floatingHideInScreenshots: Boolean = true   // Exclude floating overlay from screenshots (FLAG_SECURE)
 )
 
 data class AutoBetConfig(

@@ -61,6 +61,7 @@ class SettingsRepository(context: Context) {
             .putBoolean(KEY_FLOATING_ICON_WL, settings.floatingIconShowWL)
             .putBoolean(KEY_FLOATING_ICON_BET_PROFIT, settings.floatingIconShowBetProfit)
             .putBoolean(KEY_FLOATING_ICON_BALANCE, settings.floatingIconShowBalance)
+            .putBoolean(KEY_FLOATING_HIDE_SCREENSHOT, settings.floatingHideInScreenshots)
             .apply()
     }
 
@@ -123,7 +124,8 @@ class SettingsRepository(context: Context) {
             floatingResetStatsEnabled = prefs.getBoolean(KEY_FLOATING_RESET_STATS, true),
             floatingIconShowWL = prefs.getBoolean(KEY_FLOATING_ICON_WL, true),
             floatingIconShowBetProfit = prefs.getBoolean(KEY_FLOATING_ICON_BET_PROFIT, true),
-            floatingIconShowBalance = prefs.getBoolean(KEY_FLOATING_ICON_BALANCE, true)
+            floatingIconShowBalance = prefs.getBoolean(KEY_FLOATING_ICON_BALANCE, true),
+            floatingHideInScreenshots = prefs.getBoolean(KEY_FLOATING_HIDE_SCREENSHOT, true)
         )
     }
 
@@ -333,6 +335,7 @@ class SettingsRepository(context: Context) {
         const val KEY_FLOATING_ICON_WL = "floating_icon_wl"
         const val KEY_FLOATING_ICON_BET_PROFIT = "floating_icon_bet_profit"
         const val KEY_FLOATING_ICON_BALANCE = "floating_icon_balance"
+        const val KEY_FLOATING_HIDE_SCREENSHOT = "floating_hide_screenshot"
         const val KEY_EXCHANGE_RATES_JSON = "exchange_rates_json"
         const val KEY_AUTO_NUM_BETS = "auto_num_bets"
         const val KEY_AUTO_ADV_ENABLED = "auto_adv_enabled"

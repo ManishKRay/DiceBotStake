@@ -233,7 +233,8 @@ class DiceViewModel(application: Application) : AndroidViewModel(application) {
             showResetStatsButton = state.settings.floatingResetStatsEnabled,
             iconShowWL = state.settings.floatingIconShowWL,
             iconShowBetProfit = state.settings.floatingIconShowBetProfit,
-            iconShowBalance = state.settings.floatingIconShowBalance
+            iconShowBalance = state.settings.floatingIconShowBalance,
+            hideInScreenshots = state.settings.floatingHideInScreenshots
         )
     }
 
