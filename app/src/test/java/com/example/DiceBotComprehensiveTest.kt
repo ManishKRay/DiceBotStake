@@ -13,9 +13,11 @@ import com.example.data.SettingsRepository
 import com.example.data.StakeApiClient
 import com.example.data.formatCoinExactWithCode
 import com.example.data.formatDisplayAmount
+import com.example.data.formatSignedDisplayAmount
 import com.example.model.AutoBetConfig
 import com.example.model.BetMode
 import com.example.model.BotStrategy
+import com.example.model.DiceUiState
 import com.example.model.LossSoundOption
 import com.example.model.MultiplierSettings
 import com.example.model.RollCondition
@@ -792,5 +794,159 @@ class DiceBotComprehensiveTest {
                 density = 2.5f
             )
         )
+    }
+
+    @Test
+    fun testProfitAndBalanceConsistencyFixes() {
+        // 1. Signed display formatting never clamps negative profit to 0.00
+        assertEquals("-₹4.90", formatSignedDisplayAmount(-4.90, DisplayCurrency.INR, includePlus = true))
+        assertEquals("-₹4.90", formatSignedDisplayAmount(-4.90, DisplayCurrency.INR, includePlus = false))
+        assertEquals("+₹4.90", formatSignedDisplayAmount(4.90, DisplayCurrency.INR, includePlus = true))
+        assertEquals("₹4.90", formatSignedDisplayAmount(4.90, DisplayCurrency.INR, includePlus = false))
+        assertEquals("+₹0.00", formatSignedDisplayAmount(-0.0001, DisplayCurrency.INR, includePlus = true))
+        assertEquals("₹0.00", formatSignedDisplayAmount(-0.0, DisplayCurrency.INR, includePlus = false))
+
+        // Raw coin profit puts sign before symbol and never prints -₹0.00 or ₹-4.90
+        assertEquals("-₹4.90", SupportedCoins.formatProfit(-4.90, SupportedCoins.INR, includePlus = true))
+        assertEquals("+₹4.90", SupportedCoins.formatProfit(4.90, SupportedCoins.INR, includePlus = true))
+        assertEquals("₹0.00", SupportedCoins.formatProfit(-0.001, SupportedCoins.INR, includePlus = false))
+        assertEquals("+₹0.00", SupportedCoins.formatProfit(-0.001, SupportedCoins.INR, includePlus = true))
+
+        // 2. BigDecimal exact math avoids IEEE-754 drift across many rolls
+        var runningBal = 10.0
+        var runningProfit = 0.0
+        repeat(1000) { i ->
+            val payout = if (i % 2 == 0) 0.02 else 0.0
+            val profit = DiceViewModel.exactSubtract(payout, 0.01)
+            runningBal = DiceViewModel.exactAdd(runningBal, profit)
+            runningProfit = DiceViewModel.exactAdd(runningProfit, profit)
+        }
+        assertEquals(10.0, runningBal, 0.0)
+        assertEquals(0.0, runningProfit, 0.0)
+
+        var wagered = 0.0
+        repeat(100) { wagered = DiceViewModel.exactAdd(wagered, 0.01) }
+        assertEquals(1.0, wagered, 0.0)
+
+        // 3. Stale balance snapshots are rejected after mutations, coin switches, or while rolling
+        assertTrue(DiceViewModel.shouldApplyBalanceSnapshot(5L, 5L, "INR", "INR", isRolling = false))
+        assertFalse(DiceViewModel.shouldApplyBalanceSnapshot(4L, 5L, "INR", "INR", isRolling = false))
+        assertFalse(DiceViewModel.shouldApplyBalanceSnapshot(5L, 5L, "INR", "BTC", isRolling = false))
+        assertFalse(DiceViewModel.shouldApplyBalanceSnapshot(5L, 5L, "INR", "INR", isRolling = true))
+
+        // 4. Floating window keeps negative converted profit signed even when balance is hidden
+        val vm = DiceViewModel(app)
+        val rates = ExchangeRates(
+            usdPrices = mapOf("USD" to 1.0, "USDC" to 1.0, "USDT" to 1.0),
+            usdToInr = 85.0,
+            usdtToUsd = 1.0,
+            updatedAtMs = 1700000000000L
+        )
+        val baseState = DiceUiState(
+            activeCoin = SupportedCoins.USDC,
+            balances = mapOf("USDC" to 10.0),
+            sessionProfit = -0.10,
+            sessionWagered = 0.50,
+            balanceHidden = false,
+            settings = MultiplierSettings(displayCurrency = DisplayCurrency.INR),
+            exchangeRates = rates
+        )
+        val shown = vm.buildFloatingWindowState(baseState)
+        assertEquals("₹850.00", shown.balanceText)
+        assertEquals("-₹8.50", shown.profitText)
+        assertFalse(shown.isPositive)
+        assertEquals("₹42.50", shown.wageredText)
+
+        val hidden = vm.buildFloatingWindowState(baseState.copy(balanceHidden = true))
+        assertEquals("••••••", hidden.balanceText)
+        assertEquals("-₹8.50", hidden.profitText)
+        assertEquals("₹42.50", hidden.wageredText)
+
+        // 5. Switching to a different coin clears session stats cleanly
+        vm.selectCoin(SupportedCoins.INR)
+        assertEquals("INR", vm.uiState.value.activeCoin.code)
+        assertEquals(0.0, vm.uiState.value.sessionProfit, 0.0)
+        assertEquals(0.0, vm.uiState.value.sessionWagered, 0.0)
+        assertEquals(0, vm.uiState.value.sessionWins)
+        assertEquals(0, vm.uiState.value.sessionLosses)
+        assertEquals(listOf(0.0), vm.uiState.value.profitHistory)
+
+        vm.selectCoin(SupportedCoins.USDC)
+        assertEquals("USDC", vm.uiState.value.activeCoin.code)
+        assertEquals(0.0, vm.uiState.value.sessionProfit, 0.0)
+        assertEquals(0.0, vm.uiState.value.sessionWagered, 0.0)
+        assertEquals(listOf(0.0), vm.uiState.value.profitHistory)
+    }
+
+    @Test
+    fun testExactBigDecimalParsingPayoutFallbackAndCacheRoundTrip() {
+        val json = org.json.JSONObject(
+            """{"num":0.00000001,"str":"39.981234567891","sci":"1.98e-4","empty":null}"""
+        )
+        assertEquals(
+            0,
+            java.math.BigDecimal("0.00000001")
+                .compareTo(StakeApiClient.parseFlexibleBigDecimal(json, "num"))
+        )
+        assertEquals(
+            0,
+            java.math.BigDecimal("39.981234567891")
+                .compareTo(StakeApiClient.parseFlexibleBigDecimal(json, "str"))
+        )
+        assertEquals(
+            0,
+            java.math.BigDecimal("0.000198")
+                .compareTo(StakeApiClient.parseFlexibleBigDecimal(json, "sci"))
+        )
+        assertEquals(
+            0,
+            java.math.BigDecimal.ZERO
+                .compareTo(StakeApiClient.parseFlexibleBigDecimal(json, "empty"))
+        )
+
+        // Explicit payout=0 on loss must stay 0 even if multiplier is passed
+        assertEquals(
+            0,
+            java.math.BigDecimal.ZERO.compareTo(
+                StakeApiClient.resolvePayoutExact(
+                    amountExact = java.math.BigDecimal("0.01"),
+                    payoutFromJson = java.math.BigDecimal.ZERO,
+                    payoutMultiplierExact = java.math.BigDecimal("2.0"),
+                    payoutFieldPresent = true
+                )
+            )
+        )
+        // Missing/null payout on a winning response falls back to amount * payoutMultiplier
+        assertEquals(
+            0,
+            java.math.BigDecimal("0.0198").compareTo(
+                StakeApiClient.resolvePayoutExact(
+                    amountExact = java.math.BigDecimal("0.01"),
+                    payoutFromJson = java.math.BigDecimal.ZERO,
+                    payoutMultiplierExact = java.math.BigDecimal("1.98"),
+                    payoutFieldPresent = false
+                )
+            )
+        )
+
+        // Exact BigDecimal balance cache round-trips full precision without Double loss
+        val exactVal = java.math.BigDecimal("123.456789012345")
+        repo.saveCachedBalanceExact("INR", exactVal)
+        assertEquals(0, exactVal.compareTo(repo.loadCachedBalancesExact()["INR"]!!))
+
+        // Fractional payouts across 1,000 rolls keep (endBalance - startBalance == sessionProfit) exactly
+        val startBal = java.math.BigDecimal("35.08")
+        var curBal = startBal
+        var sessionProfit = java.math.BigDecimal.ZERO
+        val bet = java.math.BigDecimal("0.01")
+        val winPayout = java.math.BigDecimal("0.0198")
+        repeat(1000) { i ->
+            val payout = if (i % 2 == 0) winPayout else java.math.BigDecimal.ZERO
+            val profit = DiceViewModel.normalizeScale(payout.subtract(bet))
+            curBal = DiceViewModel.normalizeScale(curBal.add(profit))
+            sessionProfit = DiceViewModel.normalizeScale(sessionProfit.add(profit))
+        }
+        assertEquals(0, curBal.subtract(startBal).compareTo(sessionProfit))
+        assertEquals(0, java.math.BigDecimal("-0.1").compareTo(sessionProfit))
     }
 }

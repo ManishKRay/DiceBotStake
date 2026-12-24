@@ -18,7 +18,8 @@ import java.util.concurrent.TimeUnit
 data class StakeAccountSnapshot(
     val username: String,
     val balances: Map<String, Double>,
-    val effectiveMirror: String = ""
+    val effectiveMirror: String = "",
+    val balancesExact: Map<String, BigDecimal> = emptyMap()
 )
 
 data class StakeRemoteDiceRoll(
@@ -28,7 +29,10 @@ data class StakeRemoteDiceRoll(
     val payoutMultiplier: Double,
     val amount: Double,
     val currency: String,
-    val effectiveMirror: String = ""
+    val effectiveMirror: String = "",
+    val payoutExact: BigDecimal = BigDecimal.valueOf(payout),
+    val amountExact: BigDecimal = BigDecimal.valueOf(amount),
+    val payoutMultiplierExact: BigDecimal = BigDecimal.valueOf(payoutMultiplier)
 )
 
 private data class GraphQlOutcome(
@@ -146,6 +150,34 @@ class StakeApiClient {
                 else -> fallback
             }
             return if (parsed.isFinite()) parsed else fallback
+        }
+
+        internal fun parseFlexibleBigDecimal(
+            obj: JSONObject,
+            key: String,
+            fallback: BigDecimal = BigDecimal.ZERO
+        ): BigDecimal {
+            if (!obj.has(key) || obj.isNull(key)) return fallback
+            val raw = obj.opt(key) ?: return fallback
+            val text = raw.toString().trim()
+            if (text.isEmpty()) return fallback
+            return runCatching { BigDecimal(text) }.getOrElse { fallback }
+        }
+
+        internal fun resolvePayoutExact(
+            amountExact: BigDecimal,
+            payoutFromJson: BigDecimal,
+            payoutMultiplierExact: BigDecimal,
+            payoutFieldPresent: Boolean
+        ): BigDecimal {
+            val safeAmount = if (amountExact.compareTo(BigDecimal.ZERO) < 0) BigDecimal.ZERO else amountExact
+            return if (payoutFieldPresent) {
+                if (payoutFromJson.compareTo(BigDecimal.ZERO) < 0) BigDecimal.ZERO else payoutFromJson
+            } else if (payoutMultiplierExact.compareTo(BigDecimal.ZERO) > 0) {
+                safeAmount.multiply(payoutMultiplierExact)
+            } else {
+                BigDecimal.ZERO
+            }
         }
     }
 
@@ -319,22 +351,27 @@ class StakeApiClient {
                 ?: throw IllegalStateException("No user returned. Verify your API token.")
             val username = userObj.optString("name", "Player").ifBlank { "Player" }
             val balancesMap = mutableMapOf<String, Double>()
+            val balancesExactMap = mutableMapOf<String, BigDecimal>()
             val balancesArray = userObj.optJSONArray("balances")
             if (balancesArray != null) {
                 for (i in 0 until balancesArray.length()) {
                     val available = balancesArray.optJSONObject(i)?.optJSONObject("available") ?: continue
                     val rawCurrency = available.optString("currency").uppercase().trim()
                     val currency = if (rawCurrency == "MATIC") "POL" else rawCurrency
-                    val safeAmount = parseFlexibleDouble(available, "amount", 0.0)
+                    val exactAmount = parseFlexibleBigDecimal(available, "amount", BigDecimal.ZERO)
+                        .let { if (it.compareTo(BigDecimal.ZERO) < 0) BigDecimal.ZERO else it }
+                    val safeAmount = exactAmount.toDouble().let { if (it.isFinite()) it else 0.0 }
                     if (currency.isNotEmpty()) {
                         balancesMap[currency] = safeAmount
+                        balancesExactMap[currency] = exactAmount
                     }
                 }
             }
             StakeAccountSnapshot(
                 username = username,
                 balances = balancesMap,
-                effectiveMirror = outcome.effectiveMirror
+                effectiveMirror = outcome.effectiveMirror,
+                balancesExact = balancesExactMap
             )
         }
     }
@@ -385,17 +422,31 @@ class StakeApiClient {
             val stateObj = rollObj.optJSONObject("state")
                 ?: throw IllegalStateException("Dice roll failed: missing result state")
             val rollVal = parseFlexibleDouble(stateObj, "result", 0.0)
-            val payoutVal = parseFlexibleDouble(rollObj, "payout", 0.0)
-            val multVal = parseFlexibleDouble(rollObj, "payoutMultiplier", 0.0)
-            val amountVal = parseFlexibleDouble(rollObj, "amount", amount)
+            val amountExact = parseFlexibleBigDecimal(rollObj, "amount", BigDecimal.valueOf(amount))
+                .let { if (it.compareTo(BigDecimal.ZERO) < 0) BigDecimal.ZERO else it }
+            val multExact = parseFlexibleBigDecimal(rollObj, "payoutMultiplier", BigDecimal.ZERO)
+                .let { if (it.compareTo(BigDecimal.ZERO) < 0) BigDecimal.ZERO else it }
+            val payoutFieldPresent = rollObj.has("payout") && !rollObj.isNull("payout")
+            val rawPayoutExact = parseFlexibleBigDecimal(rollObj, "payout", BigDecimal.ZERO)
+            val payoutExact = resolvePayoutExact(
+                amountExact = amountExact,
+                payoutFromJson = rawPayoutExact,
+                payoutMultiplierExact = multExact,
+                payoutFieldPresent = payoutFieldPresent
+            )
+            val rawCurrency = rollObj.optString("currency", currencyApiCode).uppercase().trim()
+            val normalizedCurrency = if (rawCurrency == "MATIC") "POL" else rawCurrency
             StakeRemoteDiceRoll(
                 id = rollObj.optString("id"),
                 roll = rollVal,
-                payout = payoutVal,
-                payoutMultiplier = multVal,
-                amount = amountVal,
-                currency = rollObj.optString("currency", currencyApiCode).uppercase(),
-                effectiveMirror = outcome.effectiveMirror
+                payout = payoutExact.toDouble(),
+                payoutMultiplier = multExact.toDouble(),
+                amount = amountExact.toDouble(),
+                currency = normalizedCurrency,
+                effectiveMirror = outcome.effectiveMirror,
+                payoutExact = payoutExact,
+                amountExact = amountExact,
+                payoutMultiplierExact = multExact
             )
         }
     }

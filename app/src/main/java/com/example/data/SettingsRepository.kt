@@ -262,16 +262,42 @@ class SettingsRepository(context: Context) {
         editor.apply()
     }
 
+    fun saveCachedBalancesExact(balances: Map<String, java.math.BigDecimal>) {
+        val editor = prefs.edit()
+        balances.forEach { (code, value) ->
+            val safe = if (value.compareTo(java.math.BigDecimal.ZERO) < 0) java.math.BigDecimal.ZERO else value
+            editor.putString("cached_bal_$code", safe.stripTrailingZeros().toPlainString())
+        }
+        editor.apply()
+    }
+
     fun saveCachedBalance(coinCode: String, balance: Double) {
         if (!balance.isFinite()) return
         val plain = java.math.BigDecimal.valueOf(balance.coerceAtLeast(0.0)).toPlainString()
         prefs.edit().putString("cached_bal_$coinCode", plain).apply()
     }
 
+    fun saveCachedBalanceExact(coinCode: String, balance: java.math.BigDecimal) {
+        val safe = if (balance.compareTo(java.math.BigDecimal.ZERO) < 0) java.math.BigDecimal.ZERO else balance
+        prefs.edit().putString("cached_bal_$coinCode", safe.stripTrailingZeros().toPlainString()).apply()
+    }
+
     fun loadCachedBalances(): Map<String, Double> {
         return SupportedCoins.all.associate { coin ->
             val saved = prefs.getString("cached_bal_${coin.code}", null)?.toDoubleOrNull() ?: 0.0
             coin.code to if (saved.isFinite()) saved.coerceAtLeast(0.0) else 0.0
+        }
+    }
+
+    fun loadCachedBalancesExact(): Map<String, java.math.BigDecimal> {
+        return SupportedCoins.all.associate { coin ->
+            val raw = prefs.getString("cached_bal_${coin.code}", null)?.trim()
+            val saved = if (!raw.isNullOrEmpty()) {
+                runCatching { java.math.BigDecimal(raw) }.getOrDefault(java.math.BigDecimal.ZERO)
+            } else {
+                java.math.BigDecimal.ZERO
+            }
+            coin.code to if (saved.compareTo(java.math.BigDecimal.ZERO) < 0) java.math.BigDecimal.ZERO else saved
         }
     }
 

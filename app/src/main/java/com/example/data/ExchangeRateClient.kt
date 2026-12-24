@@ -180,6 +180,35 @@ fun formatDisplayAmount(
 }
 
 /**
+ * Formats signed fiat / USDT values (such as session profit) without clamping negatives to zero.
+ * Example: formatSignedDisplayAmount(-4.9, DisplayCurrency.INR, includePlus = true) -> "-₹4.90".
+ */
+fun formatSignedDisplayAmount(
+    amount: Double,
+    currency: DisplayCurrency,
+    includePlus: Boolean = false,
+    includeSymbol: Boolean = true,
+    includeCode: Boolean = false
+): String {
+    val safeAmount = if (amount.isFinite()) amount else 0.0
+    val absFormatted = formatDisplayAmount(
+        amount = abs(safeAmount),
+        currency = currency,
+        includeSymbol = includeSymbol,
+        includeCode = includeCode
+    )
+    val digitsPart = absFormatted.filter { it.isDigit() || it == '.' }
+    val isDisplayedZero = digitsPart.isEmpty() || digitsPart.all { it == '0' || it == '.' }
+    val sign = when {
+        isDisplayedZero -> if (includePlus) "+" else ""
+        safeAmount < 0.0 -> "-"
+        includePlus -> "+"
+        else -> ""
+    }
+    return "$sign$absFormatted"
+}
+
+/**
  * Fetches real live coin & FX prices from free zero-key public endpoints:
  * - CoinGecko Simple Price API (crypto + stablecoins in USD & INR)
  * - Open Exchange Rates API (USD -> INR & EUR FX rates)

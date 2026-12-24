@@ -61,10 +61,17 @@ object SupportedCoins {
         return if (includeSymbol) "${coin.symbol}$formatted" else formatted
     }
 
-    fun formatProfit(amount: Double, coin: CoinInfo): String {
-        val sign = if (amount < 0) "-" else ""
+    fun formatProfit(amount: Double, coin: CoinInfo, includePlus: Boolean = false): String {
+        val pattern = "%.${coin.decimals}f"
         val absVal = kotlin.math.abs(amount)
-        val formatted = String.format(Locale.US, "%.${coin.decimals}f", absVal)
+        val formatted = String.format(Locale.US, pattern, absVal)
+        val isDisplayedZero = formatted.all { it == '0' || it == '.' }
+        val sign = when {
+            isDisplayedZero -> if (includePlus) "+" else ""
+            amount < 0.0 -> "-"
+            includePlus -> "+"
+            else -> ""
+        }
         return "$sign${coin.symbol}$formatted"
     }
 }

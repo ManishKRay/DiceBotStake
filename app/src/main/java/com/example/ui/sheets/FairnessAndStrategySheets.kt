@@ -40,6 +40,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.DisplayCurrency
+import com.example.data.ExchangeRates
+import com.example.data.formatDisplayAmount
+import com.example.data.formatSignedDisplayAmount
 import com.example.model.AutoBetConfig
 import com.example.model.BotStrategy
 import com.example.model.CoinInfo
@@ -208,8 +212,29 @@ fun StatsPopoutSheet(
     sessionWins: Int,
     sessionLosses: Int,
     onResetStats: () -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    displayCurrency: DisplayCurrency = DisplayCurrency.OFF,
+    exchangeRates: ExchangeRates = ExchangeRates()
 ) {
+    val canConvert = displayCurrency != DisplayCurrency.OFF &&
+        !activeCoin.code.equals(displayCurrency.code, ignoreCase = true)
+    val convertedProfit = if (canConvert) {
+        exchangeRates.convert(sessionProfit, activeCoin, displayCurrency)
+    } else null
+    val convertedWagered = if (canConvert) {
+        exchangeRates.convert(sessionWagered, activeCoin, displayCurrency)
+    } else null
+    val useConverted = convertedProfit != null && convertedWagered != null
+    val displayProfitText = if (useConverted) {
+        formatSignedDisplayAmount(convertedProfit, displayCurrency, includePlus = false)
+    } else {
+        SupportedCoins.formatProfit(sessionProfit, activeCoin)
+    }
+    val displayWageredText = if (useConverted) {
+        formatDisplayAmount(convertedWagered, displayCurrency)
+    } else {
+        SupportedCoins.formatAmount(sessionWagered, activeCoin)
+    }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -257,7 +282,7 @@ fun StatsPopoutSheet(
                 Column {
                     Text("Profit", color = StakeTextSecondary, fontSize = 12.sp)
                     Text(
-                        SupportedCoins.formatProfit(sessionProfit, activeCoin),
+                        displayProfitText,
                         color = if (sessionProfit >= 0) StakeGreenWin else StakeRedLoss,
                         fontWeight = FontWeight.ExtraBold,
                         fontSize = 16.sp
@@ -266,7 +291,7 @@ fun StatsPopoutSheet(
                 Column {
                     Text("Wagered", color = StakeTextSecondary, fontSize = 12.sp)
                     Text(
-                        SupportedCoins.formatAmount(sessionWagered, activeCoin),
+                        displayWageredText,
                         color = StakeTextPrimary,
                         fontWeight = FontWeight.ExtraBold,
                         fontSize = 16.sp

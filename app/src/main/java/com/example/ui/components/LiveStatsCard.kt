@@ -40,6 +40,10 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.DisplayCurrency
+import com.example.data.ExchangeRates
+import com.example.data.formatDisplayAmount
+import com.example.data.formatSignedDisplayAmount
 import com.example.model.CoinInfo
 import com.example.model.SupportedCoins
 import com.example.service.ProfitGraphBitmapRenderer
@@ -71,8 +75,30 @@ fun LiveStatsCard(
     onPopout: () -> Unit,
     onToggleExpand: () -> Unit,
     onClose: () -> Unit,
+    displayCurrency: DisplayCurrency = DisplayCurrency.OFF,
+    exchangeRates: ExchangeRates = ExchangeRates(),
     modifier: Modifier = Modifier
 ) {
+    val canConvert = displayCurrency != DisplayCurrency.OFF &&
+        !activeCoin.code.equals(displayCurrency.code, ignoreCase = true)
+    val convertedProfit = if (canConvert) {
+        exchangeRates.convert(sessionProfit, activeCoin, displayCurrency)
+    } else null
+    val convertedWagered = if (canConvert) {
+        exchangeRates.convert(sessionWagered, activeCoin, displayCurrency)
+    } else null
+    val useConverted = convertedProfit != null && convertedWagered != null
+    val displayBadgeCoin = if (useConverted) displayCurrency.badgeCoin() else activeCoin
+    val displayProfitText = if (useConverted) {
+        formatSignedDisplayAmount(convertedProfit, displayCurrency, includePlus = false)
+    } else {
+        SupportedCoins.formatProfit(sessionProfit, activeCoin)
+    }
+    val displayWageredText = if (useConverted) {
+        formatDisplayAmount(convertedWagered, displayCurrency)
+    } else {
+        SupportedCoins.formatAmount(sessionWagered, activeCoin)
+    }
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -198,7 +224,7 @@ fun LiveStatsCard(
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = SupportedCoins.formatProfit(sessionProfit, activeCoin),
+                            text = displayProfitText,
                             color = if (sessionProfit >= 0.0) StakeGreenWin else StakeRedLoss,
                             fontFamily = InterFontFamily,
                             fontWeight = FontWeight.SemiBold,
@@ -206,7 +232,7 @@ fun LiveStatsCard(
                             maxLines = 1
                         )
                         Spacer(modifier = Modifier.width(5.dp))
-                        CoinBadge(coin = activeCoin, size = 15.dp, preferRectFlag = true)
+                        CoinBadge(coin = displayBadgeCoin, size = 15.dp, preferRectFlag = true)
                     }
 
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(0.8f)) {
@@ -243,7 +269,7 @@ fun LiveStatsCard(
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = SupportedCoins.formatAmount(sessionWagered, activeCoin),
+                            text = displayWageredText,
                             color = StakeTextPrimary,
                             fontFamily = InterFontFamily,
                             fontWeight = FontWeight.SemiBold,
@@ -251,7 +277,7 @@ fun LiveStatsCard(
                             maxLines = 1
                         )
                         Spacer(modifier = Modifier.width(5.dp))
-                        CoinBadge(coin = activeCoin, size = 15.dp, preferRectFlag = true)
+                        CoinBadge(coin = displayBadgeCoin, size = 15.dp, preferRectFlag = true)
                     }
 
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(0.8f)) {

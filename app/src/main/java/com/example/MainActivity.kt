@@ -66,6 +66,9 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.data.DisplayCurrency
+import com.example.data.formatDisplayAmount
+import com.example.data.formatSignedDisplayAmount
 import com.example.model.BetMode
 import com.example.model.SupportedCoins
 import com.example.service.BackgroundBotService
@@ -213,26 +216,50 @@ fun DiceBotApp(
         }
     }
 
-    val profitText = remember(state.sessionProfit, state.activeCoin) {
-        val sign = if (state.sessionProfit >= 0) "+" else ""
-        "$sign${SupportedCoins.formatAmount(state.sessionProfit, state.activeCoin)}"
+    val targetCurrency = state.settings.displayCurrency
+    val canConvert = targetCurrency != DisplayCurrency.OFF &&
+        !state.activeCoin.code.equals(targetCurrency.code, ignoreCase = true) &&
+        state.exchangeRates.ratePerCoin(state.activeCoin, targetCurrency) != null
+    val profitText = remember(state.sessionProfit, state.activeCoin, targetCurrency, state.exchangeRates, canConvert) {
+        if (canConvert) {
+            val conv = state.exchangeRates.convert(state.sessionProfit, state.activeCoin, targetCurrency) ?: 0.0
+            formatSignedDisplayAmount(conv, targetCurrency, includePlus = true)
+        } else {
+            SupportedCoins.formatProfit(state.sessionProfit, state.activeCoin, includePlus = true)
+        }
     }
-    val wageredText = remember(state.sessionWagered, state.activeCoin) {
-        SupportedCoins.formatAmount(state.sessionWagered, state.activeCoin)
+    val wageredText = remember(state.sessionWagered, state.activeCoin, targetCurrency, state.exchangeRates, canConvert) {
+        if (canConvert) {
+            val conv = state.exchangeRates.convert(state.sessionWagered, state.activeCoin, targetCurrency) ?: 0.0
+            formatDisplayAmount(conv, targetCurrency)
+        } else {
+            SupportedCoins.formatAmount(state.sessionWagered, state.activeCoin)
+        }
     }
-    val balText = remember(state.activeBalance, state.activeCoin) {
-        SupportedCoins.formatAmount(state.activeBalance, state.activeCoin)
+    val balText = remember(state.activeBalance, state.activeCoin, targetCurrency, state.exchangeRates, canConvert) {
+        if (canConvert) {
+            val conv = state.exchangeRates.convert(state.activeBalance, state.activeCoin, targetCurrency) ?: 0.0
+            formatDisplayAmount(conv, targetCurrency)
+        } else {
+            SupportedCoins.formatAmount(state.activeBalance, state.activeCoin)
+        }
     }
-    val betText = remember(state.betAmount, state.activeCoin) {
-        SupportedCoins.formatAmount(state.betAmount, state.activeCoin)
+    val betText = remember(state.betAmount, state.activeCoin, targetCurrency, state.exchangeRates, canConvert) {
+        if (canConvert) {
+            val conv = state.exchangeRates.convert(state.betAmount, state.activeCoin, targetCurrency) ?: 0.0
+            formatDisplayAmount(conv, targetCurrency)
+        } else {
+            SupportedCoins.formatAmount(state.betAmount, state.activeCoin)
+        }
     }
+    val displayCoinCode = if (canConvert) targetCurrency.code else state.activeCoin.code
     val bgPayload = remember(
         profitText,
         state.sessionProfit,
         wageredText,
         balText,
         betText,
-        state.activeCoin.code,
+        displayCoinCode,
         state.sessionWins,
         state.sessionLosses,
         state.consecutiveLosses,
@@ -248,7 +275,7 @@ fun DiceBotApp(
             wageredText = wageredText,
             balanceText = balText,
             betAmountText = betText,
-            coinCode = state.activeCoin.code,
+            coinCode = displayCoinCode,
             wins = state.sessionWins,
             losses = state.sessionLosses,
             curStreak = state.consecutiveLosses,
@@ -409,6 +436,8 @@ fun DiceBotApp(
                             onPopout = { viewModel.toggleStatsPopout(true) },
                             onToggleExpand = viewModel::toggleStatsExpanded,
                             onClose = viewModel::toggleStatsVisible,
+                            displayCurrency = state.settings.displayCurrency,
+                            exchangeRates = state.exchangeRates,
                             modifier = when {
                                 !state.statsExpanded -> Modifier.height(34.dp)
                                 isUltraShort -> Modifier.height(175.dp)
@@ -579,7 +608,9 @@ fun DiceBotApp(
             sessionWins = state.sessionWins,
             sessionLosses = state.sessionLosses,
             onResetStats = viewModel::resetStats,
-            onDismiss = { viewModel.toggleStatsPopout(false) }
+            onDismiss = { viewModel.toggleStatsPopout(false) },
+            displayCurrency = state.settings.displayCurrency,
+            exchangeRates = state.exchangeRates
         )
     }
 }
