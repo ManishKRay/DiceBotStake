@@ -4,9 +4,13 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -84,10 +88,12 @@ import com.example.ui.theme.StakeBluePrimary
 import com.example.ui.theme.StakeBorder
 import com.example.ui.theme.StakeCardControls
 import com.example.ui.theme.StakeCardElevated
+import com.example.ui.theme.StakeRedLoss
 import com.example.ui.theme.StakeSurfaceControl
 import com.example.ui.theme.StakeTextMuted
 import com.example.ui.theme.StakeTextPrimary
 import com.example.ui.theme.StakeTextSecondary
+import androidx.compose.ui.graphics.graphicsLayer
 import java.math.BigDecimal
 
 @Composable
@@ -108,6 +114,9 @@ fun StakeControlsSection(
     betFiatText: String = "",
     isEditingFiatBet: Boolean = false,
     onFiatBetAmountChange: (String) -> Unit = {},
+    dualBetButtons: Boolean = false,
+    onManualBetClick: () -> Unit = {},
+    onToggleAutoClick: () -> Unit = {},
     onPrimaryBetClick: () -> Unit,
     onBetAmountChange: (String) -> Unit,
     onHalveBet: () -> Unit,
@@ -141,50 +150,143 @@ fun StakeControlsSection(
             .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        // Primary Bet / Start Autobet / Stop Autobet button (always full brightness!)
-        Button(
-            onClick = onPrimaryBetClick,
-            enabled = !isRolling || betMode == BetMode.AUTO,
-            shape = RoundedCornerShape(8.dp),
-            colors = ButtonDefaults.buttonColors(
-                containerColor = StakeBluePrimary,
-                contentColor = Color.White,
-                disabledContainerColor = StakeBluePrimary.copy(alpha = 0.65f),
-                disabledContentColor = Color.White
-            ),
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(50.dp)
-                .testTag("primary_bet_button")
-        ) {
-            val label = when {
-                betMode == BetMode.MANUAL -> "Bet"
-                isAutoRunning -> "Stop Autobet"
-                else -> "Start Autobet"
+        // Primary action area: optional side-by-side Bet + Start Auto (matching floating window)
+        if (dualBetButtons) {
+            val isManualRolling = isRolling && !isAutoRunning
+            val pulseScale: Float
+            val pulseAlpha: Float
+            if (isManualRolling) {
+                val pulse = rememberInfiniteTransition(label = "main_bet_pulse")
+                pulseScale = pulse.animateFloat(
+                    initialValue = 1f,
+                    targetValue = 0.96f,
+                    animationSpec = infiniteRepeatable(
+                        animation = tween(280, easing = FastOutSlowInEasing),
+                        repeatMode = RepeatMode.Reverse
+                    ),
+                    label = "main_bet_pulse_scale"
+                ).value
+                pulseAlpha = pulse.animateFloat(
+                    initialValue = 1f,
+                    targetValue = 0.78f,
+                    animationSpec = infiniteRepeatable(
+                        animation = tween(280, easing = FastOutSlowInEasing),
+                        repeatMode = RepeatMode.Reverse
+                    ),
+                    label = "main_bet_pulse_alpha"
+                ).value
+            } else {
+                pulseScale = 1f
+                pulseAlpha = if (isAutoRunning) 0.45f else 1f
             }
-            AnimatedContent(
-                targetState = Pair(label, isAutoRunning && betMode == BetMode.AUTO),
-                transitionSpec = {
-                    fadeIn(tween(170, easing = FastOutSlowInEasing)) togetherWith
-                        fadeOut(tween(110, easing = FastOutSlowInEasing))
-                },
-                label = "primary_bet_label"
-            ) { (text, showStopIcon) ->
-                Row(verticalAlignment = Alignment.CenterVertically) {
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Button(
+                    onClick = onManualBetClick,
+                    enabled = !isAutoRunning && !isRolling,
+                    shape = RoundedCornerShape(8.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = StakeSurfaceControl,
+                        contentColor = Color.White,
+                        disabledContainerColor = StakeSurfaceControl,
+                        disabledContentColor = Color.White
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(50.dp)
+                        .graphicsLayer {
+                            scaleX = pulseScale
+                            scaleY = pulseScale
+                            alpha = pulseAlpha
+                        }
+                        .testTag("manual_bet_button")
+                ) {
                     Text(
-                        text = text,
+                        text = "Bet",
                         fontFamily = InterFontFamily,
                         fontWeight = FontWeight.SemiBold,
-                        fontSize = 15.sp
+                        fontSize = 15.sp,
+                        maxLines = 1
                     )
-                    if (showStopIcon) {
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Icon(
-                            imageVector = Icons.Filled.Style,
-                            contentDescription = "Stop Autobet",
-                            tint = Color.White,
-                            modifier = Modifier.size(18.dp)
+                }
+
+                val autoBg by animateColorAsState(
+                    targetValue = if (isAutoRunning) StakeRedLoss else StakeBluePrimary,
+                    animationSpec = tween(180, easing = FastOutSlowInEasing),
+                    label = "auto_btn_color"
+                )
+                Button(
+                    onClick = onToggleAutoClick,
+                    enabled = true,
+                    shape = RoundedCornerShape(8.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = autoBg,
+                        contentColor = Color.White
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(50.dp)
+                        .testTag("toggle_auto_button")
+                ) {
+                    Text(
+                        text = if (isAutoRunning) "Stop Auto" else "Start Auto",
+                        fontFamily = InterFontFamily,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 15.sp,
+                        maxLines = 1
+                    )
+                }
+            }
+        } else {
+            // Single full-width Bet / Start Autobet / Stop Autobet button
+            Button(
+                onClick = onPrimaryBetClick,
+                enabled = !isRolling || betMode == BetMode.AUTO,
+                shape = RoundedCornerShape(8.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = StakeBluePrimary,
+                    contentColor = Color.White,
+                    disabledContainerColor = StakeBluePrimary.copy(alpha = 0.65f),
+                    disabledContentColor = Color.White
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(50.dp)
+                    .testTag("primary_bet_button")
+            ) {
+                val label = when {
+                    betMode == BetMode.MANUAL -> "Bet"
+                    isAutoRunning -> "Stop Autobet"
+                    else -> "Start Autobet"
+                }
+                AnimatedContent(
+                    targetState = Pair(label, isAutoRunning && betMode == BetMode.AUTO),
+                    transitionSpec = {
+                        fadeIn(tween(170, easing = FastOutSlowInEasing)) togetherWith
+                            fadeOut(tween(110, easing = FastOutSlowInEasing))
+                    },
+                    label = "primary_bet_label"
+                ) { (text, showStopIcon) ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = text,
+                            fontFamily = InterFontFamily,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 15.sp
                         )
+                        if (showStopIcon) {
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Icon(
+                                imageVector = Icons.Filled.Style,
+                                contentDescription = "Stop Autobet",
+                                tint = Color.White,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
                     }
                 }
             }

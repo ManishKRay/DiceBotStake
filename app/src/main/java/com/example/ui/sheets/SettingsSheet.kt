@@ -662,6 +662,23 @@ fun SettingsBottomSheet(
                 }
             }
 
+            // 5.5 Main Screen Controls (dual side-by-side Bet & Start Auto buttons like floating window)
+            SectionCard(title = "Main Screen Controls") {
+                ToggleRow(
+                    label = "Bet & Start Auto Buttons (Side by Side)",
+                    checked = settings.dualBetButtonsInMain,
+                    modifier = Modifier.testTag("settings_dual_bet_buttons_toggle")
+                ) { checked ->
+                    patch { it.copy(dualBetButtonsInMain = checked) }
+                }
+                Text(
+                    text = "Shows equal-size Bet and Start Auto buttons side by side in the main screen, just like the floating window.",
+                    color = StakeTextMuted,
+                    fontFamily = InterFontFamily,
+                    fontSize = 10.5.sp
+                )
+            }
+
             // 6. Small Window (floating mini window & auto-switch on Back / leaving app)
             SectionCard(title = "Small Window") {
                 ToggleRow(

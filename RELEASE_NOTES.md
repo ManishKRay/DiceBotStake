@@ -1,3 +1,12 @@
+## What's New in v1.8 (versionCode 9)
+
+### Floating Window & Icon Balance Polish
+- **Exact Main-App Coin Logos:** Ported all 25 official vector coin marks from the main app (`CoinBadge`) into the floating window and floating icon so logos match 1-to-1.
+- **No Brackets & Zero Gap:** Removed parentheses `()` and spacing between the coin logo and balance readout—crypto with fiat enabled shows `[logo]₹850.00` / `[logo]$10.00`, crypto with fiat off shows `[logo]0.00010000`, and pure fiat (`INR`, `USD`, `EUR`) shows symbol and balance only (no logo).
+- **Non-Overwriting Release:** Uses a unique GitHub Release tag (`v1.8-b<run_number>`) so all earlier APK releases are preserved.
+
+---
+
 ## What's New in v1.7 (versionCode 8)
 
 ### Profit & Balance Accuracy
@@ -11,7 +20,7 @@
 - **Removed Crypto Text Symbols:** Removed text symbol prefixes (`₿`, `₮`, `$`, `Ξ`, `Ł`, `Ð`, `S`, `U`, `A`, `C`, `T`, etc.) for all cryptocurrencies (and `DisplayCurrency.USDT`), while keeping fiat symbols (`₹`, `$`, `€`) intact.
 
 ### Floating Window & Icon Balance Upgrade
-- **`logo(fiatValue)` in Balance Only:** When fiat **Display Currency** is enabled for a cryptocurrency and balance is visible, both the **Floating Window** header balance pill and the **Floating Icon** balance line now display the coin's circular graphical logo beside the parenthesized fiat value (e.g., `[coin logo] (₹850.00)`). Pure fiat coins (`INR`, `USD`, `EUR`), hidden balances, and profit/wagered/bet lines remain unchanged.
+- **Exact Main-App Coin Logos in Balance Only (No Brackets):** Both the **Floating Window** header balance pill and the **Floating Icon** balance line now render the exact same vector coin logos used in the main app (`CoinBadge`) beside the balance with **no parentheses** `()`—showing `[coin logo] ₹850.00` when fiat Display Currency is on and `[coin logo] 0.00010000` when fiat is off. Pure fiat currencies (`INR`, `USD`, `EUR`) show symbol and balance only (no logo), and hidden balances and profit/wagered/bet lines stay unchanged.
 - **Non-Overwriting Release:** Uses a unique GitHub Release tag (`v1.7-b<run_number>`) so previous APK releases remain available.
 
 ---

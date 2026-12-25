@@ -73,7 +73,6 @@
                 android:id="@+id/mini_logo_balance_coin_icon"
                 android:layout_width="10dp"
                 android:layout_height="10dp"
-                android:layout_marginEnd="2dp"
                 android:contentDescription="Active coin logo"
                 android:scaleType="fitCenter"
                 android:visibility="gone" />

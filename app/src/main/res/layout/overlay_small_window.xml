@@ -114,7 +114,6 @@
                 android:id="@+id/floating_balance_coin_icon"
                 android:layout_width="14dp"
                 android:layout_height="14dp"
-                android:layout_marginEnd="3dp"
                 android:contentDescription="Active coin logo"
                 android:scaleType="fitCenter"
                 android:visibility="gone" />

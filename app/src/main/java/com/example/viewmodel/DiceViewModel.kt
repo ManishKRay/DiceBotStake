@@ -222,14 +222,12 @@ class DiceViewModel(application: Application) : AndroidViewModel(application) {
             convertedBal != null -> com.example.data.formatDisplayAmount(convertedBal, targetCurrency)
             else -> SupportedCoins.formatAmount(state.activeBalance, coin)
         }
-        val balanceFiatDisplay = if (showBalConverted && convertedBal != null && !isPureFiat(coin)) {
-            "(${formatDisplayAmount(convertedBal, targetCurrency)})"
-        } else null
+        val showCoinLogo = !state.balanceHidden && !isPureFiat(coin)
         return FloatingWindowState(
             balanceText = balText,
             compactBalanceText = compactBalText,
             balanceCoinCode = coin.code,
-            balanceFiatDisplayText = balanceFiatDisplay,
+            showBalanceCoinLogo = showCoinLogo,
             betAmountText = betLabel,
             betAmountEditableText = betEditable,
             betStepLabel = formatStepButtonLabel(state.settings.betStepFactor),

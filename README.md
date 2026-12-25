@@ -60,7 +60,7 @@ A clean, single-screen Android dice bot built with **Kotlin** and **Jetpack Comp
 - **Inline Bet Amount Editing & Dual Bust Badges:** Tap **Bet Amount** inside the floating window to edit inline with **`✓`** or keyboard Done. Header shows both **`B`** (multiple bust) and **`F`** (flat bust).
 - **Optional Reset Stats & Auto-Switch on Back:** Toggle **Reset Stats Button in Floating** and **Small Window on Back** inside **Bot Settings → Small Window**.
 - **Clean Circular Status Ring & Toggleable Icon Stats:** The minimized circular **`S`** logo ring turns **blue** when running and **grey** when stopped (no green corner dot), with independent toggles for **W/L**, **Bet / Profit**, and **Balance**.
-- **Crypto Coin Logo + Fiat Balance (`logo($value)`):** When **Display Currency** is enabled for a cryptocurrency (and balance is visible), both the floating window and floating icon display the coin's circular graphical logo beside the parenthesized fiat value (e.g., `[coin logo] (₹850.00)`) in the **balance readout only**. Pure fiat (`INR`, `USD`, `EUR`), hidden balances, and profit/wagered/bet lines stay unchanged.
+- **Exact Main-App Coin Logo + Balance (No Brackets, No Gap):** For cryptocurrencies (when balance is visible), both the floating window and floating icon display the exact same circular vector coin logo used in the main app flush against the **balance readout only** with no parentheses and no spacing—showing `[logo]₹850.00` / `[logo]$10.00` when **Display Currency** is enabled and `[logo]0.00010000` when off. Pure fiat (`INR`, `USD`, `EUR`) displays symbol and balance only (no coin logo); hidden balances and profit/wagered/bet lines stay unchanged.
 - **Screenshot Privacy Toggle:** **Hide Floating Window in Screenshots** (default ON) applies `FLAG_SECURE` only to the floating overlay—never to the main app—so screenshots of apps like OneDrive can exclude the Stake logo while remaining allowed. You can toggle it off in Settings if your phone blocks screenshots when overlays use `FLAG_SECURE`.
 - **Restricted-Settings Fallback:** Safe overlay attachment with a direct **App Info** shortcut in Settings for Android 13+/OEM devices showing "Restricted setting" on overlay permission.
 
@@ -106,7 +106,7 @@ Run the local JVM and Robolectric test suite (covers `BigDecimal` Bal Bust math,
 
 ## Building & Releasing
 
-Current app metadata in `app/build.gradle.kts`: **`versionCode = 8`**, **`versionName = "1.7"`** (`applicationId` and signing configs preserved).
+Current app metadata in `app/build.gradle.kts`: **`versionCode = 9`**, **`versionName = "1.8"`** (`applicationId` and signing configs preserved).
 
 1. Build the APK:
    ```bash
@@ -119,4 +119,4 @@ Current app metadata in `app/build.gradle.kts`: **`versionCode = 8`**, **`versio
 
 ## Changelog
 
-See [`RELEASE_NOTES.md`](RELEASE_NOTES.md) for the complete **v1.7** (and prior **v1.6**) release summary.
+See [`RELEASE_NOTES.md`](RELEASE_NOTES.md) for the complete **v1.8** (and prior **v1.7** / **v1.6**) release summary.

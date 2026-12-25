@@ -1088,12 +1088,13 @@ class DiceBotComprehensiveTest {
             )
         )
         assertEquals("USDC", cryptoFiatState.balanceCoinCode)
-        assertEquals("(₹850.00)", cryptoFiatState.balanceFiatDisplayText)
+        assertTrue(cryptoFiatState.showBalanceCoinLogo)
         assertEquals("₹850.00", cryptoFiatState.balanceText)
+        assertEquals("₹850.00", cryptoFiatState.compactBalanceText)
         assertEquals("-₹8.50", cryptoFiatState.profitText)
         assertEquals("₹42.50", cryptoFiatState.wageredText)
 
-        // Crypto with DisplayCurrency.OFF -> no fiat parentheses, no text symbol
+        // Crypto with DisplayCurrency.OFF -> logo + numeric balance, no brackets, no text symbol
         val cryptoOffState = vm.buildFloatingWindowState(
             DiceUiState(
                 activeCoin = SupportedCoins.BTC,
@@ -1102,10 +1103,12 @@ class DiceBotComprehensiveTest {
                 exchangeRates = rates
             )
         )
-        org.junit.Assert.assertNull(cryptoOffState.balanceFiatDisplayText)
+        assertEquals("BTC", cryptoOffState.balanceCoinCode)
+        assertTrue(cryptoOffState.showBalanceCoinLogo)
         assertEquals("0.00010000", cryptoOffState.balanceText)
+        assertEquals("0.00010000", cryptoOffState.compactBalanceText)
 
-        // Crypto with balance hidden -> null fiat display
+        // Crypto with balance hidden -> no logo, masked balance
         val cryptoHiddenState = vm.buildFloatingWindowState(
             DiceUiState(
                 activeCoin = SupportedCoins.USDC,
@@ -1115,10 +1118,22 @@ class DiceBotComprehensiveTest {
                 exchangeRates = rates
             )
         )
-        org.junit.Assert.assertNull(cryptoHiddenState.balanceFiatDisplayText)
+        assertFalse(cryptoHiddenState.showBalanceCoinLogo)
+        assertEquals("••••••", cryptoHiddenState.balanceText)
 
-        // Pure fiat (INR converted to USD, or USD/EUR) -> null balanceFiatDisplayText
-        val fiatState = vm.buildFloatingWindowState(
+        // Pure fiat (INR, USD, EUR) -> no crypto coin logo, symbol + balance only
+        val inrOffState = vm.buildFloatingWindowState(
+            DiceUiState(
+                activeCoin = SupportedCoins.INR,
+                balances = mapOf("INR" to 850.0),
+                settings = MultiplierSettings(displayCurrency = DisplayCurrency.OFF),
+                exchangeRates = rates
+            )
+        )
+        assertFalse(inrOffState.showBalanceCoinLogo)
+        assertEquals("₹850.00", inrOffState.balanceText)
+
+        val fiatConvertedState = vm.buildFloatingWindowState(
             DiceUiState(
                 activeCoin = SupportedCoins.INR,
                 balances = mapOf("INR" to 850.0),
@@ -1126,23 +1141,28 @@ class DiceBotComprehensiveTest {
                 exchangeRates = rates
             )
         )
-        org.junit.Assert.assertNull(fiatState.balanceFiatDisplayText)
+        assertFalse(fiatConvertedState.showBalanceCoinLogo)
+        assertEquals("$10.00", fiatConvertedState.balanceText)
 
         val euroState = vm.buildFloatingWindowState(
             DiceUiState(
                 activeCoin = SupportedCoins.EUR,
                 balances = mapOf("EUR" to 50.0),
-                settings = MultiplierSettings(displayCurrency = DisplayCurrency.INR),
+                settings = MultiplierSettings(displayCurrency = DisplayCurrency.OFF),
                 exchangeRates = rates
             )
         )
-        org.junit.Assert.assertNull(euroState.balanceFiatDisplayText)
+        assertFalse(euroState.showBalanceCoinLogo)
+        assertEquals("€50.00", euroState.balanceText)
 
-        // 3. CoinBadgeBitmapRenderer produces crisp non-empty cached bitmaps for overlay icons
-        val btcBmp1 = com.example.service.CoinBadgeBitmapRenderer.getBitmap("BTC", 32)
-        val btcBmp2 = com.example.service.CoinBadgeBitmapRenderer.getBitmap("btc", 32)
-        assertEquals(32, btcBmp1.width)
-        assertEquals(32, btcBmp1.height)
+        // 3. CoinBadgeBitmapRenderer renders and caches exact vector marks for all 25 coins
+        for (coin in SupportedCoins.all) {
+            val bmp = com.example.service.CoinBadgeBitmapRenderer.getBitmap(coin.code, 64)
+            assertEquals(64, bmp.width)
+            assertEquals(64, bmp.height)
+        }
+        val btcBmp1 = com.example.service.CoinBadgeBitmapRenderer.getBitmap("BTC", 64)
+        val btcBmp2 = com.example.service.CoinBadgeBitmapRenderer.getBitmap("btc", 64)
         assertTrue(btcBmp1 === btcBmp2)
 
         // 4. Overlay XML layouts contain the new coin logo ImageViews beside balance TextViews
@@ -1157,6 +1177,23 @@ class DiceBotComprehensiveTest {
         assertNotNull(miniPill.findViewById(R.id.mini_logo_balance_coin_icon))
         assertNotNull(miniPill.findViewById(R.id.mini_logo_balance_text))
     }
+
+    @Test
+    fun testDualBetButtonsSettingPersistence() {
+        val defaultSettings = repo.loadMultiplierSettings()
+        assertFalse(defaultSettings.dualBetButtonsInMain)
+
+        val vm = DiceViewModel(app)
+        assertFalse(vm.uiState.value.settings.dualBetButtonsInMain)
+
+        vm.updateSettings(vm.uiState.value.settings.copy(dualBetButtonsInMain = true))
+        assertTrue(vm.uiState.value.settings.dualBetButtonsInMain)
+        assertTrue(repo.loadMultiplierSettings().dualBetButtonsInMain)
+
+        val reloadedVm = DiceViewModel(app)
+        assertTrue(reloadedVm.uiState.value.settings.dualBetButtonsInMain)
+    }
 }
+
 
 
