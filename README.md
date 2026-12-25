@@ -8,7 +8,7 @@ A clean, single-screen Android dice bot built with **Kotlin** and **Jetpack Comp
 
 ### 1. Single-Screen Dark UI & Embedded Header
 - **Left (`CUR / MAX`):** Embedded grey loss streak counter and session max badge shifted right beside the middle balance pill, styled natively with Inter tabular numerals (`tnum`) and dark slate borders. Highlights amber near your threshold and red when reached; tap to open **Bot Settings**.
-- **Middle (Balance & Coin Picker):** 25-coin dropdown balance selector (including INR with flag badge and 8-decimal crypto coins) with a wallet sheet. Centered cleanly between the two header badges on narrow and wide screens.
+- **Middle (Balance & Coin Picker):** 25-coin dropdown balance selector (including pure fiat `INR`/`USD`/`EUR` with `2` decimals and symbols `₹`/`$`/`€`, plus all crypto coins—including `USDT`, `USDC`, `BUSD`, `DAI`—at `8` decimals with clean numeric values and no crypto text symbol prefix) with a wallet sheet. Centered cleanly between the two header badges on narrow and wide screens.
 - **Right (`BUST | FLAT` + Profile):** Matching two-column live countdown showing multiplied grey losses until bust (**`BUST`**) right beside flat-bet losses until bust (**`FLAT`**), next to the clean **API Login** icon (green connected dot removed). You can toggle **`FLAT`** off anytime in **Bot Settings → Show Flat Bet Bust In**.
 - **Dice Arena Card:** Interactive slider with 3D isometric roll marker, last-5 roll history pills, and live editable **Multiplier**, **Roll Over / Under**, and **Win Chance** fields. Rolls snap instantly when **Instant Bet** is enabled or animations are turned off.
 - **Full-Session Live Stats Card:** Dual-color profit area chart (`#00E701` above zero, `#E9113C` below zero) keeping **all** rolls in one continuous graph from roll `0` until you reset stats (with min/max envelope downsampling for fast rendering), plus **Profit / Wagered / Wins / Losses** summary. Live Stats values are never masked when hiding the top balance.
@@ -48,7 +48,8 @@ A clean, single-screen Android dice bot built with **Kotlin** and **Jetpack Comp
 ### 7. Manual & Auto Betting
 - Gliding pill selector and crossfade inside a fixed-height slot so switching between **Manual** and **Auto** never shifts the layout.
 - Instant validation, `try/finally` roll state safety, and automatic reconnect if a saved API token hasn't synced yet.
-- Zero-balance friendly bet stepping starting at `0.00` (fiat) or `0.00000000` (crypto), advancing cleanly by the coin's minimum unit (`0.01` / `0.00000001`).
+- Zero-balance friendly bet stepping starting at `0.00` (`INR`/`USD`/`EUR`) or `0.00000000` (all crypto, including `USDT`/`USDC`/`BUSD`/`DAI`), advancing cleanly by the coin's minimum unit (`0.01` / `0.00000001`).
+- **Exact `BigDecimal` Anchored Balance:** Active balance stays anchored to your base balance plus session profit (`base + profit`) and waits for a 4-second settle cooldown before accepting server balance snapshots, preventing lagging read-replica balance drops right after rolls.
 - **Fast Cold Start:** Lazily initializes `OkHttpClient` instances (sharing a single pool/dispatcher), defers the initial silent balance sync until after the first frame renders, and skips duplicate cold-start `ON_RESUME` refreshes for snappy app opening.
 - **Simple Advanced AutoBet controls:** **On Win** (Reset / Increase %), **On Loss** (Reset / Increase %), **Stop on Profit**, and **Stop on Loss**.
 - **Zero Bet & `½` to Zero:** Zero-amount bets (`0.00`) are allowed for both Manual and Auto rolls, and tapping **`½`** steps cleanly all the way down to `0`.
@@ -59,6 +60,7 @@ A clean, single-screen Android dice bot built with **Kotlin** and **Jetpack Comp
 - **Inline Bet Amount Editing & Dual Bust Badges:** Tap **Bet Amount** inside the floating window to edit inline with **`✓`** or keyboard Done. Header shows both **`B`** (multiple bust) and **`F`** (flat bust).
 - **Optional Reset Stats & Auto-Switch on Back:** Toggle **Reset Stats Button in Floating** and **Small Window on Back** inside **Bot Settings → Small Window**.
 - **Clean Circular Status Ring & Toggleable Icon Stats:** The minimized circular **`S`** logo ring turns **blue** when running and **grey** when stopped (no green corner dot), with independent toggles for **W/L**, **Bet / Profit**, and **Balance**.
+- **Crypto Coin Logo + Fiat Balance (`logo($value)`):** When **Display Currency** is enabled for a cryptocurrency (and balance is visible), both the floating window and floating icon display the coin's circular graphical logo beside the parenthesized fiat value (e.g., `[coin logo] (₹850.00)`) in the **balance readout only**. Pure fiat (`INR`, `USD`, `EUR`), hidden balances, and profit/wagered/bet lines stay unchanged.
 - **Screenshot Privacy Toggle:** **Hide Floating Window in Screenshots** (default ON) applies `FLAG_SECURE` only to the floating overlay—never to the main app—so screenshots of apps like OneDrive can exclude the Stake logo while remaining allowed. You can toggle it off in Settings if your phone blocks screenshots when overlays use `FLAG_SECURE`.
 - **Restricted-Settings Fallback:** Safe overlay attachment with a direct **App Info** shortcut in Settings for Android 13+/OEM devices showing "Restricted setting" on overlay permission.
 
@@ -104,7 +106,7 @@ Run the local JVM and Robolectric test suite (covers `BigDecimal` Bal Bust math,
 
 ## Building & Releasing
 
-Current app metadata in `app/build.gradle.kts`: **`versionCode = 7`**, **`versionName = "1.6"`** (`applicationId` and signing configs preserved).
+Current app metadata in `app/build.gradle.kts`: **`versionCode = 8`**, **`versionName = "1.7"`** (`applicationId` and signing configs preserved).
 
 1. Build the APK:
    ```bash
@@ -117,4 +119,4 @@ Current app metadata in `app/build.gradle.kts`: **`versionCode = 7`**, **`versio
 
 ## Changelog
 
-See [`RELEASE_NOTES.md`](RELEASE_NOTES.md) for the complete **v1.6** release summary.
+See [`RELEASE_NOTES.md`](RELEASE_NOTES.md) for the complete **v1.7** (and prior **v1.6**) release summary.

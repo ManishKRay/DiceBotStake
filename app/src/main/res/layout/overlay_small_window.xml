@@ -97,23 +97,40 @@
             android:textSize="10sp"
             android:textStyle="bold" />
 
-        <TextView
-            android:id="@+id/floating_balance_text"
+        <LinearLayout
+            android:id="@+id/floating_balance_pill"
             android:layout_width="0dp"
             android:layout_height="30dp"
             android:layout_marginStart="4dp"
             android:layout_marginEnd="4dp"
             android:layout_weight="1"
             android:background="@drawable/bg_floating_pill"
-            android:ellipsize="end"
             android:gravity="center"
-            android:maxLines="1"
+            android:orientation="horizontal"
             android:paddingStart="5dp"
-            android:paddingEnd="5dp"
-            android:text="0.00 INR"
-            android:textColor="#FFFFFFFF"
-            android:textSize="11sp"
-            android:textStyle="bold" />
+            android:paddingEnd="5dp">
+
+            <ImageView
+                android:id="@+id/floating_balance_coin_icon"
+                android:layout_width="14dp"
+                android:layout_height="14dp"
+                android:layout_marginEnd="3dp"
+                android:contentDescription="Active coin logo"
+                android:scaleType="fitCenter"
+                android:visibility="gone" />
+
+            <TextView
+                android:id="@+id/floating_balance_text"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:gravity="center"
+                android:maxLines="1"
+                android:text="0.00 INR"
+                android:textColor="#FFFFFFFF"
+                android:textSize="11sp"
+                android:textStyle="bold" />
+        </LinearLayout>
 
         <LinearLayout
             android:id="@+id/floating_bust_group"

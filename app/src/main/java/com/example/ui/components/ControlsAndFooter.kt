@@ -248,14 +248,16 @@ fun StakeControlsSection(
                             .padding(horizontal = 11.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            text = leadingSymbol,
-                            color = StakeTextMuted,
-                            fontFamily = InterFontFamily,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 14.5.sp
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
+                        if (leadingSymbol.isNotEmpty()) {
+                            Text(
+                                text = leadingSymbol,
+                                color = StakeTextMuted,
+                                fontFamily = InterFontFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 14.5.sp
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                        }
                         BasicTextField(
                             value = displayedBetText,
                             onValueChange = { raw ->
@@ -384,14 +386,16 @@ fun StakeControlsSection(
                             ) {
                                 if (showFiatMode) {
                                     Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Text(
-                                            text = displayCurrency.symbol,
-                                            color = StakeTextMuted,
-                                            fontFamily = InterFontFamily,
-                                            fontWeight = FontWeight.Bold,
-                                            fontSize = 14.5.sp
-                                        )
-                                        Spacer(modifier = Modifier.width(6.dp))
+                                        if (displayCurrency.symbol.isNotEmpty()) {
+                                            Text(
+                                                text = displayCurrency.symbol,
+                                                color = StakeTextMuted,
+                                                fontFamily = InterFontFamily,
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 14.5.sp
+                                            )
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                        }
                                         Text(
                                             text = formatDisplayAmount(
                                                 profitOnWin * fiatRate,

@@ -949,4 +949,214 @@ class DiceBotComprehensiveTest {
         assertEquals(0, curBal.subtract(startBal).compareTo(sessionProfit))
         assertEquals(0, java.math.BigDecimal("-0.1").compareTo(sessionProfit))
     }
+
+    @Test
+    fun testStablecoinEightDecimalsAndAnchoredSessionBalance() {
+        // 1. All crypto coins including stablecoins use 8 decimals; only pure fiat (INR/USD/EUR) uses 2
+        val pureFiat = setOf("INR", "USD", "EUR")
+        for (coin in SupportedCoins.all) {
+            if (coin.code in pureFiat) {
+                assertEquals("${coin.code} should use 2 decimals", 2, coin.decimals)
+                assertEquals(0.01, SupportedCoins.minUnit(coin), 0.0)
+                assertEquals("0.00", SupportedCoins.formatAmount(0.0, coin, includeSymbol = false))
+            } else {
+                assertEquals("${coin.code} should use 8 decimals", 8, coin.decimals)
+                assertEquals(0.00000001, SupportedCoins.minUnit(coin), 0.0)
+                assertEquals("0.00000000", SupportedCoins.formatAmount(0.0, coin, includeSymbol = false))
+            }
+        }
+        assertEquals("0.00008192", SupportedCoins.formatAmount(0.00008192, SupportedCoins.USDT, includeSymbol = false))
+        assertEquals("0.00008192", SupportedCoins.formatAmount(0.00008192, SupportedCoins.USDC, includeSymbol = false))
+        assertEquals("0.00008192", SupportedCoins.formatAmount(0.00008192, SupportedCoins.BUSD, includeSymbol = false))
+        assertEquals("0.00008192", SupportedCoins.formatAmount(0.00008192, SupportedCoins.DAI, includeSymbol = false))
+
+        // 2. With DisplayCurrency.OFF, stablecoins keep 8 digits in ViewModel bet stepping
+        val vm = DiceViewModel(app)
+        vm.updateSettings(vm.uiState.value.settings.copy(displayCurrency = DisplayCurrency.OFF))
+        for (stable in listOf(SupportedCoins.USDT, SupportedCoins.USDC, SupportedCoins.BUSD, SupportedCoins.DAI)) {
+            vm.selectCoin(stable)
+            assertEquals("0.00000000", vm.uiState.value.betAmountText)
+            vm.doubleBet()
+            assertEquals("0.00000001", vm.uiState.value.betAmountText)
+            vm.halveBet()
+            assertEquals("0.00000000", vm.uiState.value.betAmountText)
+        }
+        vm.selectCoin(SupportedCoins.INR)
+        assertEquals("0.00", vm.uiState.value.betAmountText)
+
+        // 3. Base balance + session profit strictly anchors expected balance (1000 + 4 = 1004)
+        val expected = DiceViewModel.computeExpectedSessionBalance(
+            baseBalance = java.math.BigDecimal("1000"),
+            sessionProfit = java.math.BigDecimal("4")
+        )
+        assertEquals(0, java.math.BigDecimal("1004").compareTo(expected))
+
+        // 4. Reject lagging server snapshots inside cooldown window; accept exact match or post-cooldown update
+        assertFalse(
+            DiceViewModel.shouldAcceptServerBalanceSnapshot(
+                requestVersion = 3L,
+                currentVersion = 3L,
+                requestCoinCode = "INR",
+                currentCoinCode = "INR",
+                isRolling = false,
+                hasSessionBets = true,
+                msSinceLastRoll = 100L,
+                serverBalance = java.math.BigDecimal("1000"),
+                expectedLocalBalance = expected
+            )
+        )
+        assertFalse(
+            DiceViewModel.shouldAcceptServerBalanceSnapshot(
+                requestVersion = 3L,
+                currentVersion = 3L,
+                requestCoinCode = "INR",
+                currentCoinCode = "INR",
+                isRolling = false,
+                hasSessionBets = true,
+                msSinceLastRoll = 1500L,
+                serverBalance = java.math.BigDecimal("996"),
+                expectedLocalBalance = expected
+            )
+        )
+        assertTrue(
+            DiceViewModel.shouldAcceptServerBalanceSnapshot(
+                requestVersion = 3L,
+                currentVersion = 3L,
+                requestCoinCode = "INR",
+                currentCoinCode = "INR",
+                isRolling = false,
+                hasSessionBets = true,
+                msSinceLastRoll = 100L,
+                serverBalance = java.math.BigDecimal("1004"),
+                expectedLocalBalance = expected
+            )
+        )
+        assertTrue(
+            DiceViewModel.shouldAcceptServerBalanceSnapshot(
+                requestVersion = 3L,
+                currentVersion = 3L,
+                requestCoinCode = "INR",
+                currentCoinCode = "INR",
+                isRolling = false,
+                hasSessionBets = true,
+                msSinceLastRoll = DiceViewModel.BALANCE_SYNC_SETTLE_COOLDOWN_MS,
+                serverBalance = java.math.BigDecimal("1002"),
+                expectedLocalBalance = expected
+            )
+        )
+    }
+
+    @Test
+    fun testCryptoFiatFloatingBalanceLogoAndNoCryptoTextSymbol() {
+        // 1. Only pure fiat keeps text symbols; all crypto coins (and DisplayCurrency.USDT) have empty symbol
+        assertEquals("₹", SupportedCoins.INR.symbol)
+        assertEquals("$", SupportedCoins.USD.symbol)
+        assertEquals("€", SupportedCoins.EUR.symbol)
+        assertEquals("₹", DisplayCurrency.INR.symbol)
+        assertEquals("$", DisplayCurrency.USD.symbol)
+        assertEquals("", DisplayCurrency.USDT.symbol)
+        assertEquals("₹10.00", SupportedCoins.formatAmount(10.0, SupportedCoins.INR))
+        assertEquals("$10.00", SupportedCoins.formatAmount(10.0, SupportedCoins.USD))
+        assertEquals("€10.00", SupportedCoins.formatAmount(10.0, SupportedCoins.EUR))
+
+        val pureFiat = setOf("INR", "USD", "EUR")
+        for (coin in SupportedCoins.all) {
+            if (coin.code !in pureFiat) {
+                assertEquals("${coin.code} should have no text symbol", "", coin.symbol)
+                assertEquals("0.00008192", SupportedCoins.formatAmount(0.00008192, coin))
+                assertEquals("-0.00008192", SupportedCoins.formatProfit(-0.00008192, coin, includePlus = true))
+            }
+        }
+
+        // 2. Floating window & icon balance shows logo($value) ONLY for crypto when fiat value is enabled & visible
+        val vm = DiceViewModel(app)
+        val rates = ExchangeRates(
+            usdPrices = mapOf("USD" to 1.0, "USDC" to 1.0, "USDT" to 1.0, "BTC" to 90000.0),
+            usdToInr = 85.0,
+            usdtToUsd = 1.0,
+            updatedAtMs = 1700000000000L
+        )
+        val cryptoFiatState = vm.buildFloatingWindowState(
+            DiceUiState(
+                activeCoin = SupportedCoins.USDC,
+                balances = mapOf("USDC" to 10.0),
+                sessionProfit = -0.10,
+                sessionWagered = 0.50,
+                balanceHidden = false,
+                settings = MultiplierSettings(displayCurrency = DisplayCurrency.INR),
+                exchangeRates = rates
+            )
+        )
+        assertEquals("USDC", cryptoFiatState.balanceCoinCode)
+        assertEquals("(₹850.00)", cryptoFiatState.balanceFiatDisplayText)
+        assertEquals("₹850.00", cryptoFiatState.balanceText)
+        assertEquals("-₹8.50", cryptoFiatState.profitText)
+        assertEquals("₹42.50", cryptoFiatState.wageredText)
+
+        // Crypto with DisplayCurrency.OFF -> no fiat parentheses, no text symbol
+        val cryptoOffState = vm.buildFloatingWindowState(
+            DiceUiState(
+                activeCoin = SupportedCoins.BTC,
+                balances = mapOf("BTC" to 0.0001),
+                settings = MultiplierSettings(displayCurrency = DisplayCurrency.OFF),
+                exchangeRates = rates
+            )
+        )
+        org.junit.Assert.assertNull(cryptoOffState.balanceFiatDisplayText)
+        assertEquals("0.00010000", cryptoOffState.balanceText)
+
+        // Crypto with balance hidden -> null fiat display
+        val cryptoHiddenState = vm.buildFloatingWindowState(
+            DiceUiState(
+                activeCoin = SupportedCoins.USDC,
+                balances = mapOf("USDC" to 10.0),
+                balanceHidden = true,
+                settings = MultiplierSettings(displayCurrency = DisplayCurrency.INR),
+                exchangeRates = rates
+            )
+        )
+        org.junit.Assert.assertNull(cryptoHiddenState.balanceFiatDisplayText)
+
+        // Pure fiat (INR converted to USD, or USD/EUR) -> null balanceFiatDisplayText
+        val fiatState = vm.buildFloatingWindowState(
+            DiceUiState(
+                activeCoin = SupportedCoins.INR,
+                balances = mapOf("INR" to 850.0),
+                settings = MultiplierSettings(displayCurrency = DisplayCurrency.USD),
+                exchangeRates = rates
+            )
+        )
+        org.junit.Assert.assertNull(fiatState.balanceFiatDisplayText)
+
+        val euroState = vm.buildFloatingWindowState(
+            DiceUiState(
+                activeCoin = SupportedCoins.EUR,
+                balances = mapOf("EUR" to 50.0),
+                settings = MultiplierSettings(displayCurrency = DisplayCurrency.INR),
+                exchangeRates = rates
+            )
+        )
+        org.junit.Assert.assertNull(euroState.balanceFiatDisplayText)
+
+        // 3. CoinBadgeBitmapRenderer produces crisp non-empty cached bitmaps for overlay icons
+        val btcBmp1 = com.example.service.CoinBadgeBitmapRenderer.getBitmap("BTC", 32)
+        val btcBmp2 = com.example.service.CoinBadgeBitmapRenderer.getBitmap("btc", 32)
+        assertEquals(32, btcBmp1.width)
+        assertEquals(32, btcBmp1.height)
+        assertTrue(btcBmp1 === btcBmp2)
+
+        // 4. Overlay XML layouts contain the new coin logo ImageViews beside balance TextViews
+        val inflater = android.view.LayoutInflater.from(app)
+        val smallWin = inflater.inflate(R.layout.overlay_small_window, null)
+        assertNotNull(smallWin.findViewById(R.id.floating_balance_pill))
+        assertNotNull(smallWin.findViewById(R.id.floating_balance_coin_icon))
+        assertNotNull(smallWin.findViewById(R.id.floating_balance_text))
+
+        val miniPill = inflater.inflate(R.layout.overlay_mini_pill, null)
+        assertNotNull(miniPill.findViewById(R.id.mini_logo_balance_container))
+        assertNotNull(miniPill.findViewById(R.id.mini_logo_balance_coin_icon))
+        assertNotNull(miniPill.findViewById(R.id.mini_logo_balance_text))
+    }
 }
+
+

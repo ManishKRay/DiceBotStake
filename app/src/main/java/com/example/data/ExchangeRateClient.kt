@@ -24,7 +24,7 @@ enum class DisplayCurrency(
 ) {
     OFF("OFF", "Off", ""),
     INR("INR", "INR (₹)", "₹"),
-    USDT("USDT", "USDT", "₮"),
+    USDT("USDT", "USDT", ""),
     USD("USD", "USD ($)", "$");
 
     fun badgeCoin(): CoinInfo = when (this) {

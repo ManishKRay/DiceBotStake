@@ -54,6 +54,8 @@ data class FloatingRollBadge(
 data class FloatingWindowState(
     val balanceText: String = "0.00 INR",
     val compactBalanceText: String = "0.00 INR",
+    val balanceCoinCode: String = "INR",
+    val balanceFiatDisplayText: String? = null,
     val betAmountText: String = "0.00",
     val betAmountEditableText: String = "0.00",
     val betStepLabel: String = "2×",
@@ -523,11 +525,17 @@ class FloatingWindowService : Service() {
             root.findViewById<View>(R.id.floating_top_bar)?.layoutParams = lp
         }
         val headerBadgeH = (30f * d * scale).roundToInt().coerceIn((24f * d).toInt(), (38f * d).toInt())
-        listOf(R.id.floating_streak_badge, R.id.floating_balance_text, R.id.floating_bust_group).forEach { id ->
+        listOf(R.id.floating_streak_badge, R.id.floating_balance_pill, R.id.floating_bust_group).forEach { id ->
             root.findViewById<View>(id)?.let { v ->
                 v.layoutParams.height = headerBadgeH
                 v.requestLayout()
             }
+        }
+        root.findViewById<ImageView>(R.id.floating_balance_coin_icon)?.let { icon ->
+            val iconSize = (14f * d * scale).roundToInt().coerceIn((11f * d).toInt(), (18f * d).toInt())
+            icon.layoutParams.width = iconSize
+            icon.layoutParams.height = iconSize
+            icon.requestLayout()
         }
         root.findViewById<View>(R.id.floating_rolls_row)?.let { row ->
             row.layoutParams.height = (22f * d * scale).roundToInt().coerceIn((18f * d).toInt(), (30f * d).toInt())
@@ -780,6 +788,8 @@ class FloatingWindowService : Service() {
 
         val wlView = bubble.findViewById<TextView>(R.id.mini_logo_wl_text)
         val betProfitView = bubble.findViewById<TextView>(R.id.mini_logo_bet_profit_text)
+        val balContainer = bubble.findViewById<View>(R.id.mini_logo_balance_container)
+        val balCoinIcon = bubble.findViewById<ImageView>(R.id.mini_logo_balance_coin_icon)
         val balView = bubble.findViewById<TextView>(R.id.mini_logo_balance_text)
         val statsContainer = bubble.findViewById<View>(R.id.mini_logo_stats_container)
 
@@ -817,10 +827,20 @@ class FloatingWindowService : Service() {
                 text = ssb
             }
         }
-        balView?.apply {
-            visibility = if (state.iconShowBalance) View.VISIBLE else View.GONE
-            if (state.iconShowBalance) {
-                text = state.compactBalanceText
+        balContainer?.visibility = if (state.iconShowBalance) View.VISIBLE else View.GONE
+        if (state.iconShowBalance) {
+            val fiatText = state.balanceFiatDisplayText
+            if (fiatText != null) {
+                balCoinIcon?.apply {
+                    val iconPx = (10f * d).roundToInt().coerceAtLeast(24)
+                    setImageBitmap(CoinBadgeBitmapRenderer.getBitmap(state.balanceCoinCode, iconPx))
+                    contentDescription = "${state.balanceCoinCode} logo"
+                    visibility = View.VISIBLE
+                }
+                balView?.text = fiatText
+            } else {
+                balCoinIcon?.visibility = View.GONE
+                balView?.text = state.compactBalanceText
             }
         }
 
@@ -845,7 +865,7 @@ class FloatingWindowService : Service() {
         logoBubbleView?.let { bubble ->
             syncScreenshotFlag(bubble, logoParams, state.hideInScreenshots)
             val isActive = state.isAutoRunning || state.isRolling
-            val logoKey = "$isActive|${state.wins}|${state.losses}|${state.betAmountText}|${state.profitText}|${state.compactBalanceText}|${state.iconShowWL}|${state.iconShowBetProfit}|${state.iconShowBalance}"
+            val logoKey = "$isActive|${state.wins}|${state.losses}|${state.betAmountText}|${state.profitText}|${state.compactBalanceText}|${state.balanceCoinCode}|${state.balanceFiatDisplayText}|${state.iconShowWL}|${state.iconShowBetProfit}|${state.iconShowBalance}"
             if (logoKey != lastLogoKey) {
                 lastLogoKey = logoKey
                 bindLogoBubble(bubble, state)
@@ -873,7 +893,21 @@ class FloatingWindowService : Service() {
                 text = "${state.curStreak}/${state.maxStreak}"
                 setTextColor(if (state.curStreak >= 5) Color.parseColor("#FF4B6B") else Color.WHITE)
             }
-            view.findViewById<TextView>(R.id.floating_balance_text)?.text = state.balanceText
+            val fiatBalText = state.balanceFiatDisplayText
+            val balCoinIcon = view.findViewById<ImageView>(R.id.floating_balance_coin_icon)
+            val balTextView = view.findViewById<TextView>(R.id.floating_balance_text)
+            if (fiatBalText != null) {
+                balCoinIcon?.apply {
+                    val iconPx = (14f * density()).roundToInt().coerceAtLeast(28)
+                    setImageBitmap(CoinBadgeBitmapRenderer.getBitmap(state.balanceCoinCode, iconPx))
+                    contentDescription = "${state.balanceCoinCode} logo"
+                    visibility = View.VISIBLE
+                }
+                balTextView?.text = fiatBalText
+            } else {
+                balCoinIcon?.visibility = View.GONE
+                balTextView?.text = state.balanceText
+            }
             view.findViewById<TextView>(R.id.floating_bust_badge)?.apply {
                 text = state.bustLabel
                 setTextColor(

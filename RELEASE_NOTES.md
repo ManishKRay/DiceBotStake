@@ -1,3 +1,21 @@
+## What's New in v1.7 (versionCode 8)
+
+### Profit & Balance Accuracy
+- **Exact `BigDecimal` Balance & Profit Math:** Upgraded API parsing (`payout`, `amount`, `balances`, and `payoutMultiplier`) and cached balance storage to exact `BigDecimal` precision to eliminate floating-point drift across long sessions.
+- **Anchored Session Balance (`Base + Profit = Balance`):** Active balance is now strictly anchored to your starting balance plus session profit (for example, `1000` base + `+4` profit strictly equals `1004`), and delayed server read-replica snapshots right after a roll are ignored until betting settles (4-second cooldown).
+- **Consistent Signed Formatting Across Every Surface:** Live Stats, Stats Pop-Out, Notification Player, Floating Window, and Floating Icon all format signed profit/wagered values consistently even when the top balance is hidden, and fixed `"MATIC" -> "POL"` normalization on API rolls.
+- **Eliminated Roll & Sync Race Conditions:** Added in-flight roll locking (`AtomicBoolean`) and cancellable balance sync jobs so overlapping refreshes can never overwrite an active roll balance.
+
+### Crypto Precision & Clean Display
+- **8-Decimal Precision for All Crypto (Including Stablecoins):** `USDT`, `USDC`, `BUSD`, and `DAI` now support up to `8` decimal places (`0.00000000`) everywhere—including AutoBet and when **Display Currency** is turned off—preventing small bets from rounding down to zero. Pure fiat currencies (`INR`, `USD`, `EUR`) remain at `2` decimal places (`0.00`).
+- **Removed Crypto Text Symbols:** Removed text symbol prefixes (`₿`, `₮`, `$`, `Ξ`, `Ł`, `Ð`, `S`, `U`, `A`, `C`, `T`, etc.) for all cryptocurrencies (and `DisplayCurrency.USDT`), while keeping fiat symbols (`₹`, `$`, `€`) intact.
+
+### Floating Window & Icon Balance Upgrade
+- **`logo(fiatValue)` in Balance Only:** When fiat **Display Currency** is enabled for a cryptocurrency and balance is visible, both the **Floating Window** header balance pill and the **Floating Icon** balance line now display the coin's circular graphical logo beside the parenthesized fiat value (e.g., `[coin logo] (₹850.00)`). Pure fiat coins (`INR`, `USD`, `EUR`), hidden balances, and profit/wagered/bet lines remain unchanged.
+- **Non-Overwriting Release:** Uses a unique GitHub Release tag (`v1.7-b<run_number>`) so previous APK releases remain available.
+
+---
+
 ## What's New in v1.6 (versionCode 7)
 
 ### Floating Small Window & Icon
