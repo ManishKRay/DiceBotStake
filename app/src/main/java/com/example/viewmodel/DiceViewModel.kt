@@ -67,6 +67,12 @@ class DiceViewModel(application: Application) : AndroidViewModel(application) {
     private var baseAutoBetAmount: Double = 0.03
     private var fibIndex: Int = 0
     private var lastBgNotifUpdateMs: Long = 0L
+    private var lastBalancePersistMs: Long = 0L
+    private var lastBustCacheKey: String = ""
+    private var cachedBustLabel: String = "B 0"
+    private var cachedBustAlert: Boolean = false
+    private var cachedFlatBustLabel: String = "F 0"
+    private var cachedFlatBustAlert: Boolean = false
     private val isRollInFlight = AtomicBoolean(false)
     @Volatile
     private var balanceMutationVersion: Long = 0L
@@ -75,6 +81,8 @@ class DiceViewModel(application: Application) : AndroidViewModel(application) {
     private var sessionBaseBalanceExact: BigDecimal? = null
     @Volatile
     private var lastRollCommitMs: Long = 0L
+    @Volatile
+    private var lastServerSyncRequestMs: Long = 0L
     private var sessionProfitExact: BigDecimal = BigDecimal.ZERO
     private var sessionWageredExact: BigDecimal = BigDecimal.ZERO
     private val fibSeq = listOf(1, 1, 2, 3, 5, 8, 13, 21, 34, 55, 89, 144, 233, 377, 610)
@@ -119,7 +127,7 @@ class DiceViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             _uiState.collect { st ->
                 if (FloatingWindowService.isShowing.value) {
-                    FloatingWindowService.updateState(buildFloatingWindowState(st))
+                    FloatingWindowService.updateState(buildFloatingWindowState(st, useBustCache = true))
                 }
             }
         }
@@ -147,7 +155,10 @@ class DiceViewModel(application: Application) : AndroidViewModel(application) {
 
     fun currentFloatingWindowState(): FloatingWindowState = buildFloatingWindowState(_uiState.value)
 
-    internal fun buildFloatingWindowState(state: DiceUiState): FloatingWindowState {
+    internal fun buildFloatingWindowState(
+        state: DiceUiState,
+        useBustCache: Boolean = false
+    ): FloatingWindowState {
         val coin = state.activeCoin
         val targetCurrency = state.settings.displayCurrency
         val canConvert = targetCurrency != DisplayCurrency.OFF &&
@@ -193,24 +204,45 @@ class DiceViewModel(application: Application) : AndroidViewModel(application) {
         } else {
             state.betAmountText
         }
-        val bust = calculateGreyToBust(
-            balance = state.activeBalance,
-            currentBet = state.betAmount,
-            stepFactor = state.settings.betStepFactor,
-            coin = coin,
-            winChancePercent = state.winChance,
-            useMultiple = state.settings.betStepEnabled
-        )
-        val flatBust = calculateGreyToBust(
-            balance = state.activeBalance,
-            currentBet = state.betAmount,
-            stepFactor = 1.01,
-            coin = coin,
-            winChancePercent = state.winChance,
-            useMultiple = false
-        )
-        val bustShort = if (bust.capped) "B 500+" else "B ${bust.greyCount}"
-        val flatShort = if (flatBust.capped) "F 500+" else "F ${flatBust.greyCount}"
+        val bustShort: String
+        val bustAlertFlag: Boolean
+        val flatShort: String
+        val flatAlertFlag: Boolean
+        val bustKey = "${state.activeBalance}|${state.betAmount}|${state.settings.betStepFactor}|${state.settings.betStepEnabled}|${state.winChance}|${coin.code}"
+        if (useBustCache && bustKey == lastBustCacheKey) {
+            bustShort = cachedBustLabel
+            bustAlertFlag = cachedBustAlert
+            flatShort = cachedFlatBustLabel
+            flatAlertFlag = cachedFlatBustAlert
+        } else {
+            val bust = calculateGreyToBust(
+                balance = state.activeBalance,
+                currentBet = state.betAmount,
+                stepFactor = state.settings.betStepFactor,
+                coin = coin,
+                winChancePercent = state.winChance,
+                useMultiple = state.settings.betStepEnabled
+            )
+            val flatBust = calculateGreyToBust(
+                balance = state.activeBalance,
+                currentBet = state.betAmount,
+                stepFactor = 1.01,
+                coin = coin,
+                winChancePercent = state.winChance,
+                useMultiple = false
+            )
+            bustShort = if (bust.capped) "B 500+" else "B ${bust.greyCount}"
+            bustAlertFlag = bust.greyCount <= 3
+            flatShort = if (flatBust.capped) "F 500+" else "F ${flatBust.greyCount}"
+            flatAlertFlag = flatBust.greyCount <= 3
+            if (useBustCache) {
+                lastBustCacheKey = bustKey
+                cachedBustLabel = bustShort
+                cachedBustAlert = bustAlertFlag
+                cachedFlatBustLabel = flatShort
+                cachedFlatBustAlert = flatAlertFlag
+            }
+        }
         val rollBadges = state.recentRolls.takeLast(5).map { r ->
             FloatingRollBadge(
                 text = String.format(Locale.US, "%.1f", r.roll),
@@ -240,9 +272,9 @@ class DiceViewModel(application: Application) : AndroidViewModel(application) {
             curStreak = state.consecutiveLosses,
             maxStreak = state.maxConsecutiveLosses,
             bustLabel = bustShort,
-            bustAlert = bust.greyCount <= 3,
+            bustAlert = bustAlertFlag,
             flatBustLabel = flatShort,
-            flatBustAlert = flatBust.greyCount <= 3,
+            flatBustAlert = flatAlertFlag,
             recentRolls = rollBadges,
             profitHistory = state.profitHistory,
             isAutoRunning = state.isAutoRunning,
@@ -307,17 +339,16 @@ class DiceViewModel(application: Application) : AndroidViewModel(application) {
         balanceRefreshJob?.cancel()
         balanceRefreshJob = viewModelScope.launch {
             while (true) {
-                delay(10_000L)
+                delay(5_000L)
                 val state = _uiState.value
                 val settled = (System.currentTimeMillis() - lastRollCommitMs) >= BALANCE_SYNC_SETTLE_COOLDOWN_MS
                 if (state.apiConfig.isConnected &&
                     state.apiConfig.apiToken.isNotBlank() &&
                     !state.isRolling &&
-                    !state.isAutoRunning &&
                     !isRollInFlight.get() &&
-                    settled
+                    (settled || state.isAutoRunning)
                 ) {
-                    syncBalancesQuietly()
+                    syncBalancesQuietly(force = false, allowDuringAuto = state.isAutoRunning)
                 }
             }
         }
@@ -327,7 +358,7 @@ class DiceViewModel(application: Application) : AndroidViewModel(application) {
         val cfg = _uiState.value.apiConfig
         if (cfg.apiToken.isBlank()) return
         if (cfg.isConnected && cfg.isLiveMode) {
-            syncBalancesQuietly()
+            syncBalancesQuietly(force = true)
         } else if (!cfg.isConnecting) {
             connectStakeApi(cfg.mirrorDomain, cfg.apiToken, silent = true)
         }
@@ -518,7 +549,7 @@ class DiceViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
         persistDiceState()
-        syncBalancesQuietly()
+        syncBalancesQuietly(force = true)
     }
 
     // ---- Floating Suggestion Overlay Actions ----
@@ -1273,7 +1304,6 @@ class DiceViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 if (!infinite) {
                     remaining -= 1
-                    _uiState.update { it.copy(autoBetsRemaining = remaining) }
                 }
 
                 val current = _uiState.value
@@ -1281,10 +1311,12 @@ class DiceViewModel(application: Application) : AndroidViewModel(application) {
 
                 // Stop conditions
                 if (cfg.stopOnProfit > 0 && current.sessionProfit >= cfg.stopOnProfit) {
+                    if (!infinite) _uiState.update { it.copy(autoBetsRemaining = remaining) }
                     stopAutoBet()
                     break
                 }
                 if (cfg.stopOnLoss > 0 && current.sessionProfit <= -abs(cfg.stopOnLoss)) {
+                    if (!infinite) _uiState.update { it.copy(autoBetsRemaining = remaining) }
                     stopAutoBet()
                     break
                 }
@@ -1292,10 +1324,12 @@ class DiceViewModel(application: Application) : AndroidViewModel(application) {
                     current.settings.stopAutoBetStreakTarget > 0 &&
                     current.consecutiveLosses >= current.settings.stopAutoBetStreakTarget
                 ) {
+                    if (!infinite) _uiState.update { it.copy(autoBetsRemaining = remaining) }
                     stopAutoBet()
                     break
                 }
                 if (cfg.maxConsecutiveLosses > 0 && current.consecutiveLosses >= cfg.maxConsecutiveLosses) {
+                    if (!infinite) _uiState.update { it.copy(autoBetsRemaining = remaining) }
                     stopAutoBet()
                     break
                 }
@@ -1307,7 +1341,7 @@ class DiceViewModel(application: Application) : AndroidViewModel(application) {
                     toggleRollCondition()
                 }
 
-                // Adjust next bet size per strategy (never zero-clamped when zero-balance mode is on!)
+                // Adjust next bet size per strategy and commit remaining count in a single state update
                 if (cfg.advancedEnabled) {
                     val nextBet = computeNextAutoBetAmount(result.isWin, current.betAmount, cfg)
                     val clampedBet = if (current.settings.maxBetLimit > 0.0) {
@@ -1330,10 +1364,13 @@ class DiceViewModel(application: Application) : AndroidViewModel(application) {
                     val rounded = roundForCoin(finalBet, current.activeCoin)
                     _uiState.update {
                         it.copy(
+                            autoBetsRemaining = if (!infinite) remaining else it.autoBetsRemaining,
                             betAmount = rounded,
                             betAmountText = formatBet(rounded, current.activeCoin)
                         )
                     }
+                } else if (!infinite) {
+                    _uiState.update { it.copy(autoBetsRemaining = remaining) }
                 }
 
                 val waitMs = when {
@@ -1368,14 +1405,18 @@ class DiceViewModel(application: Application) : AndroidViewModel(application) {
             )
         }
         val state = _uiState.value
+        exactBalances[state.activeCoin.code]?.let {
+            settingsRepo.saveCachedBalanceExact(state.activeCoin.code, it)
+            lastBalancePersistMs = System.currentTimeMillis()
+        }
         if (keepNotification && state.settings.notifPanelEnabled && hasNotificationPermission()) {
             BackgroundBotService.showPaused(getApplication(), buildBgPayload(state))
         } else {
             BackgroundBotService.stop(getApplication())
         }
-        // Only reconcile server balance after a settle delay so Stake replicas finish crediting
+        // Reconcile immediately with the server the moment AutoBet stops
         if (!isRollInFlight.get()) {
-            scheduleSettledBalanceSync()
+            syncBalancesQuietly(force = true)
         }
     }
 
@@ -1448,6 +1489,15 @@ class DiceViewModel(application: Application) : AndroidViewModel(application) {
                         _uiState.update { s ->
                             balanceMutationVersion += 1L
                             val merged = mergeAndSaveBalancesExact(s.balances, snapshot.balances, snapshot.balancesExact)
+                            val activeCode = s.activeCoin.code
+                            val hasSessionBets = (s.sessionWins + s.sessionLosses) > 0
+                            exactBalances[activeCode]?.let { synced ->
+                                sessionBaseBalanceExact = if (hasSessionBets) {
+                                    normalizeScale(synced.subtract(sessionProfitExact))
+                                } else {
+                                    synced
+                                }
+                            }
                             s.copy(
                                 balances = merged,
                                 apiConfig = s.apiConfig.copy(
@@ -1492,7 +1542,9 @@ class DiceViewModel(application: Application) : AndroidViewModel(application) {
                 return null
             }
 
-            _uiState.update { it.copy(isRolling = true, statusBanner = null) }
+            if (!state.isAutoRunning || state.statusBanner != null) {
+                _uiState.update { it.copy(isRolling = !state.isAutoRunning, statusBanner = null) }
+            }
 
             var rollFailedAfterSend = false
             var rollProfitExact = BigDecimal.ZERO
@@ -1557,8 +1609,8 @@ class DiceViewModel(application: Application) : AndroidViewModel(application) {
             if (rollResult == null) {
                 isRollInFlight.set(false)
                 if (rollFailedAfterSend) {
-                    // Resync immediately in case Stake processed the bet before the request failed/timed out
-                    syncBalancesQuietly()
+                    // Resync immediately with server in case Stake processed the bet before timeout/failure
+                    syncBalancesQuietly(force = true)
                 }
                 return null
             }
@@ -1605,8 +1657,8 @@ class DiceViewModel(application: Application) : AndroidViewModel(application) {
                 val newSessionWagered = exactToDouble(sessionWageredExact)
                 val updatedHistory = (current.recentRolls + rollResult).takeLast(50)
                 val appendedSeries = current.profitHistory + newSessionProfit
-                val newProfitSeries = if (appendedSeries.size > 20_000) {
-                    com.example.service.ProfitGraphBitmapRenderer.downsampleSeries(appendedSeries, maxPoints = 10_000)
+                val newProfitSeries = if (appendedSeries.size > 1_200) {
+                    com.example.service.ProfitGraphBitmapRenderer.downsampleSeries(appendedSeries, maxPoints = 600)
                 } else {
                     appendedSeries
                 }
@@ -1646,7 +1698,15 @@ class DiceViewModel(application: Application) : AndroidViewModel(application) {
             isRollInFlight.set(false)
 
             val afterState = _uiState.value
-            settingsRepo.saveCachedBalanceExact(rollResult.coinCode, updatedCoinBalanceExact)
+            // Push balance + profit to floating overlay immediately before audio, disk persistence, or notifications
+            if (FloatingWindowService.isShowing.value) {
+                FloatingWindowService.updateState(buildFloatingWindowState(afterState, useBustCache = true))
+            }
+            val nowMs = System.currentTimeMillis()
+            if (!afterState.isAutoRunning || nowMs - lastBalancePersistMs >= 1_000L) {
+                lastBalancePersistMs = nowMs
+                settingsRepo.saveCachedBalanceExact(rollResult.coinCode, updatedCoinBalanceExact)
+            }
             playRollTone(rollResult.isWin, afterState.settings.soundVolume)
 
             val streakHitNow = !rollResult.isWin && streakTargetValue > 0 && afterState.consecutiveLosses >= streakTargetValue
@@ -1665,7 +1725,9 @@ class DiceViewModel(application: Application) : AndroidViewModel(application) {
             }
 
             if (!afterState.isAutoRunning) {
-                scheduleSettledBalanceSync()
+                syncBalancesQuietly(force = true)
+            } else if (nowMs - lastServerSyncRequestMs >= 750L) {
+                syncBalancesQuietly(force = true, allowDuringAuto = true)
             }
             return rollResult
         } finally {
@@ -1705,29 +1767,15 @@ class DiceViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun scheduleSettledBalanceSync() {
-        val currentState = _uiState.value
-        val cfg = currentState.apiConfig
-        if (!cfg.isLiveMode || !cfg.isConnected || cfg.apiToken.isBlank()) return
-        val scheduledVersion = balanceMutationVersion
-        balanceSyncJob?.cancel()
-        balanceSyncJob = viewModelScope.launch {
-            delay(BALANCE_SYNC_SETTLE_COOLDOWN_MS)
-            val nowState = _uiState.value
-            if (scheduledVersion == balanceMutationVersion &&
-                !nowState.isRolling &&
-                !nowState.isAutoRunning &&
-                !isRollInFlight.get()
-            ) {
-                syncBalancesQuietly()
-            }
-        }
+        syncBalancesQuietly(force = true)
     }
 
-    private fun syncBalancesQuietly() {
+    private fun syncBalancesQuietly(force: Boolean = false, allowDuringAuto: Boolean = false) {
         val currentState = _uiState.value
         val cfg = currentState.apiConfig
         if (!cfg.isLiveMode || !cfg.isConnected || cfg.apiToken.isBlank()) return
-        if (isRollInFlight.get() || currentState.isRolling || currentState.isAutoRunning) return
+        if (isRollInFlight.get() || currentState.isRolling || (!allowDuringAuto && currentState.isAutoRunning)) return
+        lastServerSyncRequestMs = System.currentTimeMillis()
         val requestVersion = balanceMutationVersion
         val requestCoin = currentState.activeCoin.code
         balanceSyncJob?.cancel()
@@ -1736,6 +1784,7 @@ class DiceViewModel(application: Application) : AndroidViewModel(application) {
                 if (snapshot.username.isNotBlank()) {
                     settingsRepo.saveApiUsername(snapshot.username)
                 }
+                var appliedServerBalance = false
                 _uiState.update { state ->
                     val hasSessionBets = (state.sessionWins + state.sessionLosses) > 0
                     val serverBalExact = snapshot.balancesExact[requestCoin]
@@ -1748,26 +1797,36 @@ class DiceViewModel(application: Application) : AndroidViewModel(application) {
                     } else {
                         Long.MAX_VALUE
                     }
-                    val canApply = shouldAcceptServerBalanceSnapshot(
-                        requestVersion = requestVersion,
-                        currentVersion = balanceMutationVersion,
-                        requestCoinCode = requestCoin,
-                        currentCoinCode = state.activeCoin.code,
-                        isRolling = state.isRolling || isRollInFlight.get() || state.isAutoRunning,
-                        hasSessionBets = hasSessionBets,
-                        msSinceLastRoll = msSinceRoll,
-                        serverBalance = serverBalExact ?: expectedLocalExact,
-                        expectedLocalBalance = expectedLocalExact
-                    )
+                    // Always match server immediately on force syncs or after the short 2s settle window,
+                    // while strictly guarding against overwriting a newer in-flight/committed roll.
+                    val isSafeSameState = requestVersion == balanceMutationVersion &&
+                        requestCoin == state.activeCoin.code &&
+                        !state.isRolling &&
+                        !isRollInFlight.get() &&
+                        (allowDuringAuto || !state.isAutoRunning)
+                    val canApply = isSafeSameState && (
+                        force ||
+                            allowDuringAuto ||
+                            shouldAcceptServerBalanceSnapshot(
+                                requestVersion = requestVersion,
+                                currentVersion = balanceMutationVersion,
+                                requestCoinCode = requestCoin,
+                                currentCoinCode = state.activeCoin.code,
+                                isRolling = state.isRolling || isRollInFlight.get() || state.isAutoRunning,
+                                hasSessionBets = hasSessionBets,
+                                msSinceLastRoll = msSinceRoll,
+                                serverBalance = serverBalExact ?: expectedLocalExact,
+                                expectedLocalBalance = expectedLocalExact
+                            )
+                        )
                     val merged = if (canApply) {
+                        appliedServerBalance = true
                         val updated = mergeAndSaveBalancesExact(state.balances, snapshot.balances, snapshot.balancesExact)
                         val activeCode = state.activeCoin.code
                         val syncedActiveExact = exactBalances[activeCode]
                         if (syncedActiveExact != null) {
                             sessionBaseBalanceExact = if (hasSessionBets) {
-                                normalizeScale(syncedActiveExact.subtract(sessionProfitExact)).let {
-                                    if (it.compareTo(BigDecimal.ZERO) < 0) BigDecimal.ZERO else it
-                                }
+                                normalizeScale(syncedActiveExact.subtract(sessionProfitExact))
                             } else {
                                 syncedActiveExact
                             }
@@ -1782,6 +1841,9 @@ class DiceViewModel(application: Application) : AndroidViewModel(application) {
                             username = snapshot.username.ifBlank { state.apiConfig.username }
                         )
                     )
+                }
+                if (appliedServerBalance && FloatingWindowService.isShowing.value) {
+                    FloatingWindowService.updateState(buildFloatingWindowState(_uiState.value, useBustCache = true))
                 }
             }
         }
@@ -1824,26 +1886,16 @@ class DiceViewModel(application: Application) : AndroidViewModel(application) {
                         balanceMutationVersion += 1L
                         val mergedBalances = if (!state.isRolling && !isRollInFlight.get() && !state.isAutoRunning) {
                             val hasSessionBets = (state.sessionWins + state.sessionLosses) > 0
-                            val msSinceRoll = if (lastRollCommitMs > 0L) {
-                                System.currentTimeMillis() - lastRollCommitMs
-                            } else {
-                                Long.MAX_VALUE
-                            }
-                            if (!hasSessionBets || msSinceRoll >= BALANCE_SYNC_SETTLE_COOLDOWN_MS) {
-                                val updated = mergeAndSaveBalancesExact(state.balances, snapshot.balances, snapshot.balancesExact)
-                                exactBalances[state.activeCoin.code]?.let { synced ->
-                                    sessionBaseBalanceExact = if (hasSessionBets) {
-                                        normalizeScale(synced.subtract(sessionProfitExact)).let {
-                                            if (it.compareTo(BigDecimal.ZERO) < 0) BigDecimal.ZERO else it
-                                        }
-                                    } else {
-                                        synced
-                                    }
+                            val activeCode = state.activeCoin.code
+                            val updated = mergeAndSaveBalancesExact(state.balances, snapshot.balances, snapshot.balancesExact)
+                            exactBalances[activeCode]?.let { synced ->
+                                sessionBaseBalanceExact = if (hasSessionBets) {
+                                    normalizeScale(synced.subtract(sessionProfitExact))
+                                } else {
+                                    synced
                                 }
-                                updated
-                            } else {
-                                state.balances
                             }
+                            updated
                         } else {
                             state.balances
                         }
@@ -1861,6 +1913,9 @@ class DiceViewModel(application: Application) : AndroidViewModel(application) {
                             statusBanner = null,
                             notifications = emptyList()
                         )
+                    }
+                    if (FloatingWindowService.isShowing.value) {
+                        FloatingWindowService.updateState(buildFloatingWindowState(_uiState.value, useBustCache = true))
                     }
                 },
                 onFailure = { error ->
@@ -1893,6 +1948,8 @@ class DiceViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     override fun onCleared() {
+        val activeCode = _uiState.value.activeCoin.code
+        exactBalances[activeCode]?.let { settingsRepo.saveCachedBalanceExact(activeCode, it) }
         autoBetJob?.cancel()
         balanceRefreshJob?.cancel()
         balanceSyncJob?.cancel()
@@ -1901,7 +1958,7 @@ class DiceViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     companion object {
-        internal const val BALANCE_SYNC_SETTLE_COOLDOWN_MS = 4_000L
+        internal const val BALANCE_SYNC_SETTLE_COOLDOWN_MS = 2_000L
 
         internal fun normalizeScale(value: BigDecimal): BigDecimal =
             value.setScale(12, RoundingMode.HALF_UP).stripTrailingZeros()

@@ -5,6 +5,7 @@ import android.annotation.SuppressLint
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.Outline
 import android.graphics.PixelFormat
@@ -34,8 +35,10 @@ import com.example.MainActivity
 import com.example.R
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -117,8 +120,15 @@ class FloatingWindowService : Service() {
     private var isDockedAsLogo: Boolean = false
     private var isEditingBet: Boolean = false
     private var lastGraphKey: String = ""
+    private var lastGraphRenderMs: Long = 0L
+    private var pendingGraphJob: Job? = null
     private var lastRollsKey: List<FloatingRollBadge>? = null
     private var lastLogoKey: String = ""
+    private var lastLogoCoinKey: String = ""
+    private var lastExpandedCoinKey: String = ""
+    private var lastLogoMeasuredW: Int = -1
+    private var lastLogoAnyVisible: Boolean? = null
+    private val rollBadgeDrawables = arrayOfNulls<GradientDrawable>(5)
 
     private val prefs by lazy {
         getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -159,25 +169,80 @@ class FloatingWindowService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
+            prefs.edit().putBoolean(KEY_WAS_ACTIVE, false).apply()
             stopSelf()
             return START_NOT_STICKY
         }
         if (!canDrawOverlay(this)) {
+            prefs.edit().putBoolean(KEY_WAS_ACTIVE, false).apply()
             stopSelf()
             return START_NOT_STICKY
         }
+        val wasRestartedBySystem = (intent == null)
+        if (wasRestartedBySystem && !prefs.getBoolean(KEY_WAS_ACTIVE, false)) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        prefs.edit().putBoolean(KEY_WAS_ACTIVE, true).apply()
         if (expandedView == null && logoBubbleView == null) {
-            showExpanded()
-        } else if (isDockedAsLogo) {
+            if (wasRestartedBySystem && prefs.getBoolean(KEY_WAS_DOCKED, false)) {
+                val dockRight = prefs.getBoolean(KEY_DOCK_RIGHT, true)
+                val savedY = prefs.getInt(KEY_POS_Y, (110f * density()).toInt())
+                switchToLogoBubble(dockOnRight = dockRight, targetY = savedY)
+            } else {
+                showExpanded()
+            }
+        } else if (isDockedAsLogo && !wasRestartedBySystem) {
             switchToExpanded()
+        } else if (isDockedAsLogo) {
+            logoBubbleView?.let { bubble ->
+                if (!bubble.isAttachedToWindow) {
+                    val dockRight = prefs.getBoolean(KEY_DOCK_RIGHT, true)
+                    val savedY = prefs.getInt(KEY_POS_Y, (110f * density()).toInt())
+                    switchToLogoBubble(dockOnRight = dockRight, targetY = savedY)
+                } else {
+                    ensureLogoVisibleAndInBounds(bubble)
+                }
+            }
         }
         bindState(_windowState.value)
-        return START_NOT_STICKY
+        return START_STICKY
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        val d = density()
+        logoBubbleView?.let { bubble ->
+            if (!bubble.isAttachedToWindow) {
+                val dockRight = prefs.getBoolean(KEY_DOCK_RIGHT, true)
+                val savedY = prefs.getInt(KEY_POS_Y, (110f * d).toInt())
+                switchToLogoBubble(dockOnRight = dockRight, targetY = savedY)
+            } else {
+                ensureLogoVisibleAndInBounds(bubble, forceRelayout = true)
+            }
+        }
+        expandedView?.let { view ->
+            expandedParams?.let { lp ->
+                val clampedW = clampWindowWidth(lp.width, minWidthPx(), maxWidthPx())
+                val maxX = (screenWidth() - clampedW).coerceAtLeast(0)
+                val maxY = (screenHeight() - (160f * d).toInt()).coerceAtLeast(24)
+                lp.width = clampedW
+                lp.x = lp.x.coerceIn(0, maxX)
+                lp.y = lp.y.coerceIn((24f * d).toInt(), maxY)
+                lp.alpha = 1f
+                view.visibility = View.VISIBLE
+                view.alpha = 1f
+                runCatching { windowManager?.updateViewLayout(view, lp) }
+                view.invalidate()
+            }
+        }
     }
 
     override fun onDestroy() {
         exitBetEditMode(applyValue = false)
         snapAnimator?.cancel()
+        pendingGraphJob?.cancel()
+        pendingGraphJob = null
         scope.cancel()
         removeAllViews()
         _isShowing.value = false
@@ -213,8 +278,10 @@ class FloatingWindowService : Service() {
         val maxY = (screenHeight() - (220f * d).toInt()).coerceAtLeast(0)
 
         val baseFlags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+            WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
             WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-            WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
+            WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
+            WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED
         val initialFlags = if (_windowState.value.hideInScreenshots) {
             baseFlags or WindowManager.LayoutParams.FLAG_SECURE
         } else {
@@ -230,7 +297,9 @@ class FloatingWindowService : Service() {
             gravity = Gravity.TOP or Gravity.START
             x = (anchorX ?: defaultX).coerceIn(0, maxX)
             y = (anchorY ?: defaultY).coerceIn((28f * d).toInt(), maxY)
+            alpha = 1f
         }
+        prefs.edit().putBoolean(KEY_WAS_DOCKED, false).apply()
 
         val resizeLeft = root.findViewById<View>(R.id.floating_resize_left)
         val resizeRight = root.findViewById<View>(R.id.floating_resize_right)
@@ -241,6 +310,7 @@ class FloatingWindowService : Service() {
 
         root.findViewById<View>(R.id.floating_btn_expand)?.setOnClickListener {
             exitBetEditMode(applyValue = false)
+            prefs.edit().putBoolean(KEY_WAS_ACTIVE, false).apply()
             val open = Intent(this, MainActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or
                     Intent.FLAG_ACTIVITY_SINGLE_TOP or
@@ -259,6 +329,7 @@ class FloatingWindowService : Service() {
         }
         root.findViewById<View>(R.id.floating_btn_close)?.setOnClickListener {
             exitBetEditMode(applyValue = false)
+            prefs.edit().putBoolean(KEY_WAS_ACTIVE, false).apply()
             stopSelf()
         }
         root.findViewById<View>(R.id.floating_btn_manual_bet)?.setOnClickListener { btn ->
@@ -615,11 +686,15 @@ class FloatingWindowService : Service() {
         val edgeInset = (4f * d).toInt()
 
         val view = LayoutInflater.from(this).inflate(R.layout.overlay_mini_pill, null)
-        // Clip the Stake S logo cleanly into a circle with zero square corners
+        // Clip the Stake S logo cleanly into a circle only once laid out (never 0x0!)
         view.findViewById<ImageView>(R.id.mini_logo_image)?.apply {
+            visibility = View.VISIBLE
+            alpha = 1f
             outlineProvider = object : ViewOutlineProvider() {
                 override fun getOutline(v: View, outline: Outline) {
-                    outline.setOval(0, 0, v.width, v.height)
+                    if (v.width > 0 && v.height > 0) {
+                        outline.setOval(0, 0, v.width, v.height)
+                    }
                 }
             }
             clipToOutline = true
@@ -636,7 +711,9 @@ class FloatingWindowService : Service() {
         val safeY = targetY.coerceIn((36f * d).toInt(), (screenHeight() - estH - (48f * d).toInt()).coerceAtLeast(36))
 
         val miniBaseFlags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+            WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+            WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED
         val miniFlags = if (_windowState.value.hideInScreenshots) {
             miniBaseFlags or WindowManager.LayoutParams.FLAG_SECURE
         } else {
@@ -652,9 +729,13 @@ class FloatingWindowService : Service() {
             gravity = Gravity.TOP or Gravity.START
             x = startX
             y = safeY
+            alpha = 1f
         }
+        view.visibility = View.VISIBLE
+        view.alpha = 1f
 
         prefs.edit()
+            .putBoolean(KEY_WAS_DOCKED, true)
             .putBoolean(KEY_DOCK_RIGHT, dockOnRight)
             .putInt(KEY_POS_Y, safeY)
             .apply()
@@ -830,28 +911,36 @@ class FloatingWindowService : Service() {
         balContainer?.visibility = if (state.iconShowBalance) View.VISIBLE else View.GONE
         if (state.iconShowBalance) {
             if (state.showBalanceCoinLogo) {
+                val coinKey = "${state.balanceCoinCode}|${state.showBalanceCoinLogo}"
                 balCoinIcon?.apply {
-                    val iconPx = (10f * d * 2f).roundToInt().coerceIn(48, 96)
-                    setImageBitmap(CoinBadgeBitmapRenderer.getBitmap(state.balanceCoinCode, iconPx))
-                    contentDescription = "${state.balanceCoinCode} logo"
+                    if (coinKey != lastLogoCoinKey) {
+                        lastLogoCoinKey = coinKey
+                        val iconPx = (10f * d * 2f).roundToInt().coerceIn(48, 96)
+                        setImageBitmap(CoinBadgeBitmapRenderer.getBitmap(state.balanceCoinCode, iconPx))
+                        contentDescription = "${state.balanceCoinCode} logo"
+                    }
                     visibility = View.VISIBLE
                 }
             } else {
+                lastLogoCoinKey = ""
                 balCoinIcon?.visibility = View.GONE
             }
             balView?.text = state.compactBalanceText
         }
 
         val anyVisible = state.iconShowWL || state.iconShowBetProfit || state.iconShowBalance
-        statsContainer?.visibility = if (anyVisible) View.VISIBLE else View.GONE
-        if (anyVisible) {
-            bubble.setBackgroundResource(R.drawable.bg_floating_window)
-            val padH = (6f * d).toInt()
-            val padV = (5f * d).toInt()
-            bubble.setPadding(padH, padV, padH, padV)
-        } else {
-            bubble.background = null
-            bubble.setPadding(0, 0, 0, 0)
+        if (anyVisible != lastLogoAnyVisible) {
+            lastLogoAnyVisible = anyVisible
+            statsContainer?.visibility = if (anyVisible) View.VISIBLE else View.GONE
+            if (anyVisible) {
+                bubble.setBackgroundResource(R.drawable.bg_floating_window)
+                val padH = (6f * d).toInt()
+                val padV = (5f * d).toInt()
+                bubble.setPadding(padH, padV, padH, padV)
+            } else {
+                bubble.background = null
+                bubble.setPadding(0, 0, 0, 0)
+            }
         }
     }
 
@@ -861,49 +950,75 @@ class FloatingWindowService : Service() {
         val lossBgColor = Color.parseColor("#2F4553")
 
         logoBubbleView?.let { bubble ->
+            if (!bubble.isAttachedToWindow && isDockedAsLogo) {
+                val dockRight = prefs.getBoolean(KEY_DOCK_RIGHT, true)
+                val savedY = prefs.getInt(KEY_POS_Y, (110f * density()).toInt())
+                switchToLogoBubble(dockOnRight = dockRight, targetY = savedY)
+                return
+            }
             syncScreenshotFlag(bubble, logoParams, state.hideInScreenshots)
             val isActive = state.isAutoRunning || state.isRolling
             val logoKey = "$isActive|${state.wins}|${state.losses}|${state.betAmountText}|${state.profitText}|${state.compactBalanceText}|${state.balanceCoinCode}|${state.showBalanceCoinLogo}|${state.iconShowWL}|${state.iconShowBetProfit}|${state.iconShowBalance}"
             if (logoKey != lastLogoKey) {
+                val prevAny = lastLogoAnyVisible
                 lastLogoKey = logoKey
                 bindLogoBubble(bubble, state)
-                logoParams?.let { lp ->
-                    val dockRight = prefs.getBoolean(KEY_DOCK_RIGHT, true)
-                    if (dockRight) {
-                        bubble.measure(
-                            View.MeasureSpec.makeMeasureSpec(screenWidth(), View.MeasureSpec.AT_MOST),
-                            View.MeasureSpec.makeMeasureSpec(screenHeight(), View.MeasureSpec.AT_MOST)
-                        )
-                        val edgeInset = (4f * density()).toInt()
-                        val targetX = (screenWidth() - bubble.measuredWidth - edgeInset).coerceAtLeast(0)
-                        if (lp.x != targetX) {
-                            lp.x = targetX
-                            runCatching { windowManager?.updateViewLayout(bubble, lp) }
-                        }
+                val needsVisibilityFix = bubble.visibility != View.VISIBLE || bubble.alpha < 1f
+                if (needsVisibilityFix || prevAny != lastLogoAnyVisible || !state.isAutoRunning) {
+                    ensureLogoVisibleAndInBounds(bubble, forceRelayout = false)
+                } else {
+                    // Only invoke WindowManager layout IPC during AutoBet if bubble width actually changed
+                    bubble.measure(
+                        View.MeasureSpec.makeMeasureSpec(screenWidth(), View.MeasureSpec.AT_MOST),
+                        View.MeasureSpec.makeMeasureSpec(screenHeight(), View.MeasureSpec.AT_MOST)
+                    )
+                    val measuredW = bubble.measuredWidth.coerceAtLeast((48f * density()).toInt())
+                    if (measuredW != lastLogoMeasuredW) {
+                        lastLogoMeasuredW = measuredW
+                        ensureLogoVisibleAndInBounds(bubble, forceRelayout = false)
                     }
+                }
+            } else {
+                // Keep logo explicitly visible and inside bounds even without state changes
+                if (bubble.visibility != View.VISIBLE || bubble.alpha < 1f) {
+                    ensureLogoVisibleAndInBounds(bubble, forceRelayout = true)
                 }
             }
         }
 
         expandedView?.let { view ->
+            // Always update balance + profit + stats FIRST so they stay perfectly in lockstep with zero delay
+            val balCoinIcon = view.findViewById<ImageView>(R.id.floating_balance_coin_icon)
+            val balTextView = view.findViewById<TextView>(R.id.floating_balance_text)
+            if (state.showBalanceCoinLogo) {
+                val coinKey = "${state.balanceCoinCode}|${state.showBalanceCoinLogo}"
+                balCoinIcon?.apply {
+                    if (coinKey != lastExpandedCoinKey) {
+                        lastExpandedCoinKey = coinKey
+                        val iconPx = (14f * density() * 2f).roundToInt().coerceIn(56, 112)
+                        setImageBitmap(CoinBadgeBitmapRenderer.getBitmap(state.balanceCoinCode, iconPx))
+                        contentDescription = "${state.balanceCoinCode} logo"
+                    }
+                    visibility = View.VISIBLE
+                }
+            } else {
+                lastExpandedCoinKey = ""
+                balCoinIcon?.visibility = View.GONE
+            }
+            balTextView?.text = state.balanceText
+            view.findViewById<TextView>(R.id.floating_profit_text)?.apply {
+                text = "Profit ${state.profitText}"
+                setTextColor(profitColor)
+            }
+            view.findViewById<TextView>(R.id.floating_wagered_text)?.text = "Wag ${state.wageredText}"
+            view.findViewById<TextView>(R.id.floating_wins_text)?.text = "Wins ${state.wins}"
+            view.findViewById<TextView>(R.id.floating_losses_text)?.text = "Losses ${state.losses}"
+
             syncScreenshotFlag(view, expandedParams, state.hideInScreenshots)
             view.findViewById<TextView>(R.id.floating_streak_badge)?.apply {
                 text = "${state.curStreak}/${state.maxStreak}"
                 setTextColor(if (state.curStreak >= 5) Color.parseColor("#FF4B6B") else Color.WHITE)
             }
-            val balCoinIcon = view.findViewById<ImageView>(R.id.floating_balance_coin_icon)
-            val balTextView = view.findViewById<TextView>(R.id.floating_balance_text)
-            if (state.showBalanceCoinLogo) {
-                balCoinIcon?.apply {
-                    val iconPx = (14f * density() * 2f).roundToInt().coerceIn(56, 112)
-                    setImageBitmap(CoinBadgeBitmapRenderer.getBitmap(state.balanceCoinCode, iconPx))
-                    contentDescription = "${state.balanceCoinCode} logo"
-                    visibility = View.VISIBLE
-                }
-            } else {
-                balCoinIcon?.visibility = View.GONE
-            }
-            balTextView?.text = state.balanceText
             view.findViewById<TextView>(R.id.floating_bust_badge)?.apply {
                 text = state.bustLabel
                 setTextColor(
@@ -930,18 +1045,19 @@ class FloatingWindowService : Service() {
                 rollIds.forEachIndexed { idx, id ->
                     val tv = view.findViewById<TextView>(id) ?: return@forEachIndexed
                     val badge = displayRolls.getOrNull(idx)
-                    val bg = GradientDrawable().apply {
+                    val bg = rollBadgeDrawables[idx] ?: GradientDrawable().apply {
                         shape = GradientDrawable.RECTANGLE
                         cornerRadius = 6f * density()
-                        setColor(
-                            when {
-                                badge == null -> Color.parseColor("#0F212E")
-                                badge.isWin -> winBgColor
-                                else -> lossBgColor
-                            }
-                        )
+                        rollBadgeDrawables[idx] = this
+                        tv.background = this
                     }
-                    tv.background = bg
+                    bg.setColor(
+                        when {
+                            badge == null -> Color.parseColor("#0F212E")
+                            badge.isWin -> winBgColor
+                            else -> lossBgColor
+                        }
+                    )
                     if (badge == null) {
                         tv.text = "—"
                         tv.setTextColor(Color.parseColor("#B1BAD3"))
@@ -957,24 +1073,46 @@ class FloatingWindowService : Service() {
             val targetH = ((graphView?.layoutParams?.height ?: (64f * density()).toInt()) * 2).coerceIn(100, 320)
             val graphKey = "${state.profitHistory.size}|${state.profitHistory.lastOrNull()}|$targetW|$targetH"
             if (graphKey != lastGraphKey) {
-                lastGraphKey = graphKey
-                val bmp = ProfitGraphBitmapRenderer.render(
-                    values = state.profitHistory,
-                    widthPx = targetW,
-                    heightPx = targetH,
-                    showHeader = false,
-                    palette = ProfitGraphPalette.stakeFloatingCard()
-                )
-                graphView?.setImageBitmap(bmp)
+                val nowMs = System.currentTimeMillis()
+                val shouldRenderNow = !state.isAutoRunning ||
+                    state.profitHistory.size <= 1 ||
+                    (nowMs - lastGraphRenderMs) >= 250L
+                if (shouldRenderNow) {
+                    pendingGraphJob?.cancel()
+                    pendingGraphJob = null
+                    lastGraphKey = graphKey
+                    lastGraphRenderMs = nowMs
+                    val bmp = ProfitGraphBitmapRenderer.render(
+                        values = state.profitHistory,
+                        widthPx = targetW,
+                        heightPx = targetH,
+                        showHeader = false,
+                        palette = ProfitGraphPalette.stakeFloatingCard()
+                    )
+                    graphView?.setImageBitmap(bmp)
+                } else if (pendingGraphJob == null) {
+                    val waitMs = (250L - (nowMs - lastGraphRenderMs)).coerceIn(40L, 250L)
+                    pendingGraphJob = scope.launch {
+                        delay(waitMs)
+                        pendingGraphJob = null
+                        val latest = _windowState.value
+                        val viewNow = expandedView ?: return@launch
+                        val gv = viewNow.findViewById<ImageView>(R.id.floating_graph) ?: return@launch
+                        val w = ((expandedParams?.width ?: defaultWidthPx()) * 2).coerceIn(320, 900)
+                        val h = ((gv.layoutParams?.height ?: (64f * density()).toInt()) * 2).coerceIn(100, 320)
+                        lastGraphKey = "${latest.profitHistory.size}|${latest.profitHistory.lastOrNull()}|$w|$h"
+                        lastGraphRenderMs = System.currentTimeMillis()
+                        val bmp = ProfitGraphBitmapRenderer.render(
+                            values = latest.profitHistory,
+                            widthPx = w,
+                            heightPx = h,
+                            showHeader = false,
+                            palette = ProfitGraphPalette.stakeFloatingCard()
+                        )
+                        gv.setImageBitmap(bmp)
+                    }
+                }
             }
-
-            view.findViewById<TextView>(R.id.floating_profit_text)?.apply {
-                text = "Profit ${state.profitText}"
-                setTextColor(profitColor)
-            }
-            view.findViewById<TextView>(R.id.floating_wagered_text)?.text = "Wag ${state.wageredText}"
-            view.findViewById<TextView>(R.id.floating_wins_text)?.text = "Wins ${state.wins}"
-            view.findViewById<TextView>(R.id.floating_losses_text)?.text = "Losses ${state.losses}"
 
             // Optional Reset Stats button in top bar
             view.findViewById<View>(R.id.floating_btn_reset_stats)?.visibility =
@@ -1008,6 +1146,46 @@ class FloatingWindowService : Service() {
         }
     }
 
+    private fun ensureLogoVisibleAndInBounds(bubble: View, forceRelayout: Boolean = false) {
+        val d = density()
+        val edgeInset = (4f * d).toInt()
+        bubble.visibility = View.VISIBLE
+        bubble.alpha = 1f
+        bubble.findViewById<ImageView>(R.id.mini_logo_image)?.apply {
+            visibility = View.VISIBLE
+            alpha = 1f
+            if (width > 0 && height > 0) invalidateOutline()
+            invalidate()
+        }
+        logoParams?.let { lp ->
+            bubble.measure(
+                View.MeasureSpec.makeMeasureSpec(screenWidth(), View.MeasureSpec.AT_MOST),
+                View.MeasureSpec.makeMeasureSpec(screenHeight(), View.MeasureSpec.AT_MOST)
+            )
+            val measuredW = bubble.measuredWidth.coerceAtLeast((48f * d).toInt())
+            lastLogoMeasuredW = measuredW
+            val measuredH = bubble.measuredHeight.coerceAtLeast((48f * d).toInt())
+            val dockRight = prefs.getBoolean(KEY_DOCK_RIGHT, true)
+            val targetX = if (dockRight) {
+                (screenWidth() - measuredW - edgeInset).coerceAtLeast(0)
+            } else {
+                lp.x.coerceIn(0, (screenWidth() - measuredW).coerceAtLeast(0))
+            }
+            val safeY = lp.y.coerceIn(
+                (32f * d).toInt(),
+                (screenHeight() - measuredH - (32f * d).toInt()).coerceAtLeast(32)
+            )
+            val changed = (lp.x != targetX || lp.y != safeY || lp.alpha != 1f)
+            lp.x = targetX
+            lp.y = safeY
+            lp.alpha = 1f
+            if (changed || forceRelayout) {
+                runCatching { windowManager?.updateViewLayout(bubble, lp) }
+                bubble.invalidate()
+            }
+        }
+    }
+
     private fun syncScreenshotFlag(
         view: View,
         params: WindowManager.LayoutParams?,
@@ -1021,7 +1199,10 @@ class FloatingWindowService : Service() {
         } else {
             params.flags and WindowManager.LayoutParams.FLAG_SECURE.inv()
         }
+        params.alpha = 1f
         runCatching { windowManager?.updateViewLayout(view, params) }
+        view.requestLayout()
+        view.invalidate()
     }
 
     private fun updateManualBetAnimation(btn: View, isRolling: Boolean, isAutoRunning: Boolean) {
@@ -1062,9 +1243,17 @@ class FloatingWindowService : Service() {
     private fun removeAllViews() {
         betPulseAnimator?.cancel()
         betPulseAnimator = null
+        pendingGraphJob?.cancel()
+        pendingGraphJob = null
         lastGraphKey = ""
+        lastGraphRenderMs = 0L
         lastRollsKey = null
         lastLogoKey = ""
+        lastLogoCoinKey = ""
+        lastExpandedCoinKey = ""
+        lastLogoMeasuredW = -1
+        lastLogoAnyVisible = null
+        for (i in rollBadgeDrawables.indices) rollBadgeDrawables[i] = null
         val wm = windowManager
         expandedView?.let { v -> runCatching { wm?.removeView(v) } }
         logoBubbleView?.let { v -> runCatching { wm?.removeView(v) } }
@@ -1082,6 +1271,8 @@ class FloatingWindowService : Service() {
         private const val KEY_POS_X = "floating_pos_x"
         private const val KEY_POS_Y = "floating_pos_y"
         private const val KEY_DOCK_RIGHT = "floating_dock_right"
+        private const val KEY_WAS_ACTIVE = "floating_was_active"
+        private const val KEY_WAS_DOCKED = "floating_was_docked"
 
         private val _isShowing = MutableStateFlow(false)
         val isShowing: StateFlow<Boolean> = _isShowing.asStateFlow()

@@ -25,6 +25,7 @@ import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -328,13 +329,26 @@ fun ProfitAreaChart(
     isPositive: Boolean,
     modifier: Modifier = Modifier
 ) {
+    val chartData = remember(values) {
+        val series = ProfitGraphBitmapRenderer.downsampleSeries(values, maxPoints = 240)
+        val isIdle = series.size <= 1 || series.all { it == 0.0 }
+        val minVal = (series.minOrNull() ?: 0.0).coerceAtMost(0.0)
+        val maxVal = (series.maxOrNull() ?: 0.0).coerceAtLeast(0.0)
+        val span = (maxVal - minVal).takeIf { it > 0.0 } ?: 1.0
+        Triple(series, isIdle, Triple(minVal, maxVal, span))
+    }
+    val series = chartData.first
+    val isIdle = chartData.second
+    val minVal = chartData.third.first
+    val span = chartData.third.third
+
     Canvas(modifier = modifier) {
         val w = size.width
         val h = size.height
         if (w <= 4f || h <= 4f) return@Canvas
 
         // Flat subtle slate baseline when idle (matches Screenshot 1!)
-        if (values.size <= 1 || values.all { it == 0.0 }) {
+        if (isIdle) {
             drawLine(
                 color = Color(0xFF425461),
                 start = Offset(0f, h - 8.dp.toPx()),
@@ -344,11 +358,6 @@ fun ProfitAreaChart(
             )
             return@Canvas
         }
-
-        val series = ProfitGraphBitmapRenderer.downsampleSeries(values, maxPoints = 240)
-        val minVal = (series.minOrNull() ?: 0.0).coerceAtMost(0.0)
-        val maxVal = (series.maxOrNull() ?: 0.0).coerceAtLeast(0.0)
-        val span = (maxVal - minVal).takeIf { it > 0.0 } ?: 1.0
 
         val topPad = 6.dp.toPx()
         val bottomPad = 4.dp.toPx()
