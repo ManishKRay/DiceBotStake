@@ -113,6 +113,11 @@ fun SettingsBottomSheet(
     var stepFactorText by remember { mutableStateOf(formatCleanDecimal(settings.betStepFactor)) }
     var suggStreakText by remember { mutableStateOf(settings.suggestionStreakTarget.toString()) }
     var stopStreakText by remember { mutableStateOf(settings.stopAutoBetStreakTarget.toString()) }
+    var targetProfitText by remember {
+        mutableStateOf(
+            if (settings.targetProfitAmount > 0.0) formatCleanDecimal(settings.targetProfitAmount) else ""
+        )
+    }
 
     // Every change saves immediately (zero Save button, Allow Zero always enabled by default)
     fun patch(transform: (MultiplierSettings) -> MultiplierSettings) {
@@ -674,6 +679,82 @@ fun SettingsBottomSheet(
                 Text(
                     text = "Shows equal-size Bet and Start Auto buttons side by side in the main screen, just like the floating window.",
                     color = StakeTextMuted,
+                    fontFamily = InterFontFamily,
+                    fontSize = 10.5.sp
+                )
+            }
+
+            // 5.6 Target Profit (shows displayed profit minus set amount in all stats)
+            val targetUnitLabel = if (
+                settings.displayCurrency != DisplayCurrency.OFF &&
+                !activeCoin.code.equals(settings.displayCurrency.code, ignoreCase = true)
+            ) {
+                settings.displayCurrency.code
+            } else {
+                activeCoin.code
+            }
+            SectionCard(
+                title = "Target Profit",
+                actionLabel = if (settings.targetProfitAmount > 0.0 || settings.targetProfitEnabled) "Reset" else null,
+                onActionClick = {
+                    targetProfitText = ""
+                    patch { it.copy(targetProfitEnabled = false, targetProfitAmount = 0.0) }
+                }
+            ) {
+                ToggleRow(
+                    label = "Enable Target Profit",
+                    checked = settings.targetProfitEnabled,
+                    modifier = Modifier.testTag("settings_target_profit_toggle")
+                ) { checked ->
+                    patch { it.copy(targetProfitEnabled = checked) }
+                }
+                Spacer(modifier = Modifier.height(6.dp))
+                SheetInputField(
+                    label = "Set Amount ($targetUnitLabel)",
+                    value = targetProfitText,
+                    onValueChange = { raw ->
+                        val filtered = raw.filter { it.isDigit() || it == '.' }
+                        val dotIdx = filtered.indexOf('.')
+                        val clean = if (dotIdx >= 0) {
+                            filtered.substring(0, dotIdx + 1) +
+                                filtered.substring(dotIdx + 1).replace(".", "").take(8)
+                        } else {
+                            filtered
+                        }
+                        targetProfitText = clean
+                        val parsed = clean.toDoubleOrNull()?.takeIf { it.isFinite() && it >= 0.0 } ?: 0.0
+                        patch {
+                            it.copy(
+                                targetProfitAmount = parsed,
+                                targetProfitEnabled = if (parsed > 0.0) it.targetProfitEnabled || clean.isNotEmpty() else false
+                            )
+                        }
+                    },
+                    keyboardType = KeyboardType.Decimal,
+                    placeholder = "0.00",
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("settings_target_profit_input")
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                val previewOffset = if (settings.targetProfitEnabled && settings.targetProfitAmount > 0.0) {
+                    settings.targetProfitAmount
+                } else {
+                    0.0
+                }
+                val previewText = if (targetUnitLabel != activeCoin.code) {
+                    val dc = DisplayCurrency.fromCode(targetUnitLabel)
+                    com.example.data.formatSignedDisplayAmount(-previewOffset, dc, includePlus = true)
+                } else {
+                    SupportedCoins.formatProfit(-previewOffset, activeCoin, includePlus = true)
+                }
+                Text(
+                    text = if (previewOffset > 0.0) {
+                        "Starts all stats profit at $previewText until earned (does not change real balance)."
+                    } else {
+                        "Set an amount to show profit in minus set amount across main stats, popout, floating window, icon, and notification."
+                    },
+                    color = if (previewOffset > 0.0) StakeRedLoss else StakeTextMuted,
                     fontFamily = InterFontFamily,
                     fontSize = 10.5.sp
                 )

@@ -47,6 +47,7 @@ import com.example.data.formatDisplayAmount
 import com.example.data.formatSignedDisplayAmount
 import com.example.model.CoinInfo
 import com.example.model.SupportedCoins
+import com.example.model.adjustedProfitHistory
 import com.example.service.ProfitGraphBitmapRenderer
 import com.example.ui.theme.InterFontFamily
 import com.example.ui.theme.StakeBgDeep
@@ -78,22 +79,39 @@ fun LiveStatsCard(
     onClose: () -> Unit,
     displayCurrency: DisplayCurrency = DisplayCurrency.OFF,
     exchangeRates: ExchangeRates = ExchangeRates(),
+    targetProfitOffset: Double = 0.0,
     modifier: Modifier = Modifier
 ) {
     val canConvert = displayCurrency != DisplayCurrency.OFF &&
         !activeCoin.code.equals(displayCurrency.code, ignoreCase = true)
-    val convertedProfit = if (canConvert) {
-        exchangeRates.convert(sessionProfit, activeCoin, displayCurrency)
+    val conversionRate = if (canConvert) {
+        exchangeRates.ratePerCoin(activeCoin, displayCurrency)
     } else null
-    val convertedWagered = if (canConvert) {
-        exchangeRates.convert(sessionWagered, activeCoin, displayCurrency)
+    val convertedProfit = if (conversionRate != null) {
+        sessionProfit * conversionRate
+    } else null
+    val convertedWagered = if (conversionRate != null) {
+        sessionWagered * conversionRate
     } else null
     val useConverted = convertedProfit != null && convertedWagered != null
     val displayBadgeCoin = if (useConverted) displayCurrency.badgeCoin() else activeCoin
-    val displayProfitText = if (useConverted) {
-        formatSignedDisplayAmount(convertedProfit, displayCurrency, includePlus = false)
+    val displayProfitValue = if (useConverted) {
+        convertedProfit - targetProfitOffset
     } else {
-        SupportedCoins.formatProfit(sessionProfit, activeCoin)
+        sessionProfit - targetProfitOffset
+    }
+    val displayProfitPositive = displayProfitValue >= 0.0
+    val displayProfitHistory = remember(profitHistory, targetProfitOffset, conversionRate, useConverted) {
+        adjustedProfitHistory(
+            rawHistory = profitHistory,
+            targetOffset = targetProfitOffset,
+            displayScale = if (useConverted && conversionRate != null) conversionRate else 1.0
+        )
+    }
+    val displayProfitText = if (useConverted) {
+        formatSignedDisplayAmount(displayProfitValue, displayCurrency, includePlus = false)
+    } else {
+        SupportedCoins.formatProfit(displayProfitValue, activeCoin)
     }
     val displayWageredText = if (useConverted) {
         formatDisplayAmount(convertedWagered, displayCurrency)
@@ -197,8 +215,8 @@ fun LiveStatsCard(
                     .padding(horizontal = 12.dp, vertical = 10.dp)
             ) {
                 ProfitAreaChart(
-                    values = profitHistory,
-                    isPositive = sessionProfit >= 0.0,
+                    values = displayProfitHistory,
+                    isPositive = displayProfitPositive,
                     modifier = Modifier.fillMaxSize()
                 )
             }
@@ -226,7 +244,7 @@ fun LiveStatsCard(
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
                             text = displayProfitText,
-                            color = if (sessionProfit >= 0.0) StakeGreenWin else StakeRedLoss,
+                            color = if (displayProfitPositive) StakeGreenWin else StakeRedLoss,
                             fontFamily = InterFontFamily,
                             fontWeight = FontWeight.SemiBold,
                             fontSize = 12.5.sp,

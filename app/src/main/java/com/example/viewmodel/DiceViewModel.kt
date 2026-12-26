@@ -27,6 +27,8 @@ import com.example.model.RollResult
 import com.example.model.StakeApiConfig
 import com.example.model.SuggestionMode
 import com.example.model.SupportedCoins
+import com.example.model.adjustedProfitHistory
+import com.example.model.effectiveTargetProfitOffset
 import com.example.service.BackgroundBotService
 import com.example.service.BackgroundStatsPayload
 import com.example.service.FloatingRollBadge
@@ -172,13 +174,28 @@ class DiceViewModel(application: Application) : AndroidViewModel(application) {
             convertedBal != null -> formatDisplayAmount(convertedBal, targetCurrency)
             else -> SupportedCoins.formatAmount(state.activeBalance, coin)
         }
-        val profitVal = if (canConvert) {
-            state.exchangeRates.convert(state.sessionProfit, coin, targetCurrency)
+        val targetOffset = state.settings.effectiveTargetProfitOffset()
+        val profitRate = if (canConvert) {
+            state.exchangeRates.ratePerCoin(coin, targetCurrency)
         } else null
-        val profitLabel = if (profitVal != null) {
-            formatSignedDisplayAmount(profitVal, targetCurrency, includePlus = true)
+        val profitVal = if (profitRate != null) {
+            state.sessionProfit * profitRate
+        } else null
+        val displayProfitVal = if (profitVal != null) {
+            profitVal - targetOffset
         } else {
-            SupportedCoins.formatProfit(state.sessionProfit, coin, includePlus = true)
+            state.sessionProfit - targetOffset
+        }
+        val displayProfitPositive = displayProfitVal >= 0.0
+        val displayProfitHistory = adjustedProfitHistory(
+            rawHistory = state.profitHistory,
+            targetOffset = targetOffset,
+            displayScale = profitRate ?: 1.0
+        )
+        val profitLabel = if (profitVal != null) {
+            formatSignedDisplayAmount(displayProfitVal, targetCurrency, includePlus = true)
+        } else {
+            SupportedCoins.formatProfit(displayProfitVal, coin, includePlus = true)
         }
         val wagVal = if (canConvert) {
             state.exchangeRates.convert(state.sessionWagered, coin, targetCurrency)
@@ -265,7 +282,7 @@ class DiceViewModel(application: Application) : AndroidViewModel(application) {
             betStepLabel = formatStepButtonLabel(state.settings.betStepFactor),
             betStepEnabled = state.settings.betStepEnabled,
             profitText = profitLabel,
-            isPositive = state.sessionProfit >= 0.0,
+            isPositive = displayProfitPositive,
             wageredText = wagLabel,
             wins = state.sessionWins,
             losses = state.sessionLosses,
@@ -276,7 +293,7 @@ class DiceViewModel(application: Application) : AndroidViewModel(application) {
             flatBustLabel = flatShort,
             flatBustAlert = flatAlertFlag,
             recentRolls = rollBadges,
-            profitHistory = state.profitHistory,
+            profitHistory = displayProfitHistory,
             isAutoRunning = state.isAutoRunning,
             isRolling = state.isRolling,
             isAutoMode = state.betMode == BetMode.AUTO,
@@ -1123,11 +1140,25 @@ class DiceViewModel(application: Application) : AndroidViewModel(application) {
         val canConvert = targetCurrency != DisplayCurrency.OFF &&
             !coin.code.equals(targetCurrency.code, ignoreCase = true) &&
             state.exchangeRates.ratePerCoin(coin, targetCurrency) != null
-        val profitText = if (canConvert) {
-            val conv = state.exchangeRates.convert(state.sessionProfit, coin, targetCurrency) ?: 0.0
-            formatSignedDisplayAmount(conv, targetCurrency, includePlus = true)
+        val targetOffset = state.settings.effectiveTargetProfitOffset()
+        val conversionRate = if (canConvert) {
+            state.exchangeRates.ratePerCoin(coin, targetCurrency)
+        } else null
+        val displayProfitVal = if (conversionRate != null) {
+            (state.sessionProfit * conversionRate) - targetOffset
         } else {
-            SupportedCoins.formatProfit(state.sessionProfit, coin, includePlus = true)
+            state.sessionProfit - targetOffset
+        }
+        val displayProfitPositive = displayProfitVal >= 0.0
+        val displayProfitHistory = adjustedProfitHistory(
+            rawHistory = state.profitHistory,
+            targetOffset = targetOffset,
+            displayScale = conversionRate ?: 1.0
+        )
+        val profitText = if (canConvert) {
+            formatSignedDisplayAmount(displayProfitVal, targetCurrency, includePlus = true)
+        } else {
+            SupportedCoins.formatProfit(displayProfitVal, coin, includePlus = true)
         }
         val wageredText = if (canConvert) {
             val conv = state.exchangeRates.convert(state.sessionWagered, coin, targetCurrency) ?: 0.0
@@ -1151,7 +1182,7 @@ class DiceViewModel(application: Application) : AndroidViewModel(application) {
         return BackgroundStatsPayload(
             title = "Stake • Live AutoBet",
             profitText = profitText,
-            isPositive = state.sessionProfit >= 0.0,
+            isPositive = displayProfitPositive,
             wageredText = wageredText,
             balanceText = balText,
             betAmountText = betText,
@@ -1160,7 +1191,7 @@ class DiceViewModel(application: Application) : AndroidViewModel(application) {
             losses = state.sessionLosses,
             curStreak = state.consecutiveLosses,
             maxStreak = state.maxConsecutiveLosses,
-            profitHistory = state.profitHistory,
+            profitHistory = displayProfitHistory,
             showStatusIcon = state.settings.notifStatusIconEnabled,
             isAutoRunning = state.isAutoRunning
         )

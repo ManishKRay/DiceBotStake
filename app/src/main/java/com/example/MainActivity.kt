@@ -71,6 +71,8 @@ import com.example.data.formatDisplayAmount
 import com.example.data.formatSignedDisplayAmount
 import com.example.model.BetMode
 import com.example.model.SupportedCoins
+import com.example.model.adjustedProfitHistory
+import com.example.model.effectiveTargetProfitOffset
 import com.example.service.BackgroundBotService
 import com.example.service.BackgroundStatsPayload
 import com.example.service.FloatingWindowService
@@ -220,12 +222,30 @@ fun DiceBotApp(
     val canConvert = targetCurrency != DisplayCurrency.OFF &&
         !state.activeCoin.code.equals(targetCurrency.code, ignoreCase = true) &&
         state.exchangeRates.ratePerCoin(state.activeCoin, targetCurrency) != null
-    val profitText = remember(state.sessionProfit, state.activeCoin, targetCurrency, state.exchangeRates, canConvert) {
-        if (canConvert) {
-            val conv = state.exchangeRates.convert(state.sessionProfit, state.activeCoin, targetCurrency) ?: 0.0
-            formatSignedDisplayAmount(conv, targetCurrency, includePlus = true)
+    val targetProfitOffset = state.settings.effectiveTargetProfitOffset()
+    val conversionRate = if (canConvert) {
+        state.exchangeRates.ratePerCoin(state.activeCoin, targetCurrency)
+    } else null
+    val displayProfitValue = remember(state.sessionProfit, conversionRate, canConvert, targetProfitOffset) {
+        if (canConvert && conversionRate != null) {
+            (state.sessionProfit * conversionRate) - targetProfitOffset
         } else {
-            SupportedCoins.formatProfit(state.sessionProfit, state.activeCoin, includePlus = true)
+            state.sessionProfit - targetProfitOffset
+        }
+    }
+    val displayProfitPositive = displayProfitValue >= 0.0
+    val displayProfitHistory = remember(state.profitHistory, targetProfitOffset, conversionRate, canConvert) {
+        adjustedProfitHistory(
+            rawHistory = state.profitHistory,
+            targetOffset = targetProfitOffset,
+            displayScale = if (canConvert && conversionRate != null) conversionRate else 1.0
+        )
+    }
+    val profitText = remember(displayProfitValue, state.activeCoin, targetCurrency, canConvert) {
+        if (canConvert) {
+            formatSignedDisplayAmount(displayProfitValue, targetCurrency, includePlus = true)
+        } else {
+            SupportedCoins.formatProfit(displayProfitValue, state.activeCoin, includePlus = true)
         }
     }
     val wageredText = remember(state.sessionWagered, state.activeCoin, targetCurrency, state.exchangeRates, canConvert) {
@@ -255,7 +275,7 @@ fun DiceBotApp(
     val displayCoinCode = if (canConvert) targetCurrency.code else state.activeCoin.code
     val bgPayload = remember(
         profitText,
-        state.sessionProfit,
+        displayProfitPositive,
         wageredText,
         balText,
         betText,
@@ -264,14 +284,14 @@ fun DiceBotApp(
         state.sessionLosses,
         state.consecutiveLosses,
         state.maxConsecutiveLosses,
-        state.profitHistory,
+        displayProfitHistory,
         state.settings.notifStatusIconEnabled,
         state.isAutoRunning
     ) {
         BackgroundStatsPayload(
             title = "Stake • Live AutoBet",
             profitText = profitText,
-            isPositive = state.sessionProfit >= 0.0,
+            isPositive = displayProfitPositive,
             wageredText = wageredText,
             balanceText = balText,
             betAmountText = betText,
@@ -280,7 +300,7 @@ fun DiceBotApp(
             losses = state.sessionLosses,
             curStreak = state.consecutiveLosses,
             maxStreak = state.maxConsecutiveLosses,
-            profitHistory = state.profitHistory,
+            profitHistory = displayProfitHistory,
             showStatusIcon = state.settings.notifStatusIconEnabled,
             isAutoRunning = state.isAutoRunning
         )
@@ -438,6 +458,7 @@ fun DiceBotApp(
                             onClose = viewModel::toggleStatsVisible,
                             displayCurrency = state.settings.displayCurrency,
                             exchangeRates = state.exchangeRates,
+                            targetProfitOffset = targetProfitOffset,
                             modifier = when {
                                 !state.statsExpanded -> Modifier.height(34.dp)
                                 isUltraShort -> Modifier.height(175.dp)
@@ -613,7 +634,8 @@ fun DiceBotApp(
             onResetStats = viewModel::resetStats,
             onDismiss = { viewModel.toggleStatsPopout(false) },
             displayCurrency = state.settings.displayCurrency,
-            exchangeRates = state.exchangeRates
+            exchangeRates = state.exchangeRates,
+            targetProfitOffset = targetProfitOffset
         )
     }
 }

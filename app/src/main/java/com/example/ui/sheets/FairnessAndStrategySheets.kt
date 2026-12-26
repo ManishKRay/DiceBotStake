@@ -43,6 +43,7 @@ import androidx.compose.ui.unit.sp
 import com.example.data.DisplayCurrency
 import com.example.data.ExchangeRates
 import com.example.data.formatDisplayAmount
+import com.example.model.adjustedProfitHistory
 import com.example.data.formatSignedDisplayAmount
 import com.example.model.AutoBetConfig
 import com.example.model.BotStrategy
@@ -214,21 +215,38 @@ fun StatsPopoutSheet(
     onResetStats: () -> Unit,
     onDismiss: () -> Unit,
     displayCurrency: DisplayCurrency = DisplayCurrency.OFF,
-    exchangeRates: ExchangeRates = ExchangeRates()
+    exchangeRates: ExchangeRates = ExchangeRates(),
+    targetProfitOffset: Double = 0.0
 ) {
     val canConvert = displayCurrency != DisplayCurrency.OFF &&
         !activeCoin.code.equals(displayCurrency.code, ignoreCase = true)
-    val convertedProfit = if (canConvert) {
-        exchangeRates.convert(sessionProfit, activeCoin, displayCurrency)
+    val conversionRate = if (canConvert) {
+        exchangeRates.ratePerCoin(activeCoin, displayCurrency)
     } else null
-    val convertedWagered = if (canConvert) {
-        exchangeRates.convert(sessionWagered, activeCoin, displayCurrency)
+    val convertedProfit = if (conversionRate != null) {
+        sessionProfit * conversionRate
+    } else null
+    val convertedWagered = if (conversionRate != null) {
+        sessionWagered * conversionRate
     } else null
     val useConverted = convertedProfit != null && convertedWagered != null
-    val displayProfitText = if (useConverted) {
-        formatSignedDisplayAmount(convertedProfit, displayCurrency, includePlus = false)
+    val displayProfitValue = if (useConverted) {
+        convertedProfit - targetProfitOffset
     } else {
-        SupportedCoins.formatProfit(sessionProfit, activeCoin)
+        sessionProfit - targetProfitOffset
+    }
+    val displayProfitPositive = displayProfitValue >= 0.0
+    val displayProfitHistory = remember(profitHistory, targetProfitOffset, conversionRate, useConverted) {
+        adjustedProfitHistory(
+            rawHistory = profitHistory,
+            targetOffset = targetProfitOffset,
+            displayScale = if (useConverted && conversionRate != null) conversionRate else 1.0
+        )
+    }
+    val displayProfitText = if (useConverted) {
+        formatSignedDisplayAmount(displayProfitValue, displayCurrency, includePlus = false)
+    } else {
+        SupportedCoins.formatProfit(displayProfitValue, activeCoin)
     }
     val displayWageredText = if (useConverted) {
         formatDisplayAmount(convertedWagered, displayCurrency)
@@ -269,8 +287,8 @@ fun StatsPopoutSheet(
                     .padding(12.dp)
             ) {
                 ProfitAreaChart(
-                    values = profitHistory,
-                    isPositive = sessionProfit >= 0.0,
+                    values = displayProfitHistory,
+                    isPositive = displayProfitPositive,
                     modifier = Modifier.fillMaxWidth().height(166.dp)
                 )
             }
@@ -283,7 +301,7 @@ fun StatsPopoutSheet(
                     Text("Profit", color = StakeTextSecondary, fontSize = 12.sp)
                     Text(
                         displayProfitText,
-                        color = if (sessionProfit >= 0) StakeGreenWin else StakeRedLoss,
+                        color = if (displayProfitPositive) StakeGreenWin else StakeRedLoss,
                         fontWeight = FontWeight.ExtraBold,
                         fontSize = 16.sp
                     )

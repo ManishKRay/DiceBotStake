@@ -25,6 +25,7 @@ import com.example.model.StreakSoundOption
 import com.example.model.SupportedCoins
 import com.example.model.WinSoundOption
 import com.example.model.calculateGreyToBust
+import com.example.model.effectiveTargetProfitOffset
 import com.example.model.formatMultCompact
 import com.example.model.formatRiskPercent
 import com.example.service.BackgroundBotService
@@ -1192,6 +1193,74 @@ class DiceBotComprehensiveTest {
 
         val reloadedVm = DiceViewModel(app)
         assertTrue(reloadedVm.uiState.value.settings.dualBetButtonsInMain)
+    }
+
+    @Test
+    fun testTargetProfitOffsetAndPersistence() {
+        // Defaults are disabled and 0
+        val defaultSettings = repo.loadMultiplierSettings()
+        assertFalse(defaultSettings.targetProfitEnabled)
+        assertEquals(0.0, defaultSettings.targetProfitAmount, 0.0)
+        assertEquals(0.0, defaultSettings.effectiveTargetProfitOffset(), 0.0)
+
+        // Persistence round-trip via DiceViewModel & SettingsRepository
+        val vm = DiceViewModel(app)
+        val enabledSettings = vm.uiState.value.settings.copy(
+            targetProfitEnabled = true,
+            targetProfitAmount = 100.0
+        )
+        vm.updateSettings(enabledSettings)
+        val loaded = repo.loadMultiplierSettings()
+        assertTrue(loaded.targetProfitEnabled)
+        assertEquals(100.0, loaded.targetProfitAmount, 0.0001)
+        assertEquals(100.0, loaded.effectiveTargetProfitOffset(), 0.0001)
+
+        // Disabled setting returns 0 offset even if amount is set
+        val disabledWithAmount = loaded.copy(targetProfitEnabled = false, targetProfitAmount = 50.0)
+        assertEquals(0.0, disabledWithAmount.effectiveTargetProfitOffset(), 0.0)
+
+        // History shifting respects scale and target offset
+        val shifted = com.example.model.adjustedProfitHistory(
+            rawHistory = listOf(0.0, 0.5, 1.5),
+            targetOffset = 100.0,
+            displayScale = 80.0
+        )
+        assertEquals(listOf(-100.0, -60.0, 20.0), shifted)
+
+        // Floating window displays profit minus target without changing real balance
+        val baseState = DiceUiState(
+            activeCoin = SupportedCoins.INR,
+            balances = mapOf("INR" to 500.0),
+            sessionProfit = 0.0,
+            profitHistory = listOf(0.0),
+            settings = enabledSettings.copy(displayCurrency = DisplayCurrency.OFF)
+        )
+        val atZero = vm.buildFloatingWindowState(baseState)
+        assertEquals("₹500.00", atZero.balanceText)
+        assertEquals("-₹100.00", atZero.profitText)
+        assertFalse(atZero.isPositive)
+        assertEquals(listOf(-100.0), atZero.profitHistory)
+
+        val atForty = vm.buildFloatingWindowState(
+            baseState.copy(sessionProfit = 40.0, profitHistory = listOf(0.0, 40.0))
+        )
+        assertEquals("₹500.00", atForty.balanceText)
+        assertEquals("-₹60.00", atForty.profitText)
+        assertFalse(atForty.isPositive)
+        assertEquals(listOf(-100.0, -60.0), atForty.profitHistory)
+
+        val pastTarget = vm.buildFloatingWindowState(
+            baseState.copy(sessionProfit = 125.0, profitHistory = listOf(0.0, 40.0, 125.0))
+        )
+        assertEquals("₹500.00", pastTarget.balanceText)
+        assertEquals("+₹25.00", pastTarget.profitText)
+        assertTrue(pastTarget.isPositive)
+        assertEquals(listOf(-100.0, -60.0, 25.0), pastTarget.profitHistory)
+
+        // Reloaded ViewModel preserves Target Profit settings
+        val reloadedVm = DiceViewModel(app)
+        assertTrue(reloadedVm.uiState.value.settings.targetProfitEnabled)
+        assertEquals(100.0, reloadedVm.uiState.value.settings.targetProfitAmount, 0.0001)
     }
 }
 

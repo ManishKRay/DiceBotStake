@@ -103,8 +103,35 @@ data class MultiplierSettings(
     val floatingIconShowBetProfit: Boolean = true,  // Show Bet / Profit inside minimized floating icon
     val floatingIconShowBalance: Boolean = true,    // Show Balance inside minimized floating icon
     val floatingHideInScreenshots: Boolean = true,  // Exclude floating overlay from screenshots (FLAG_SECURE)
-    val dualBetButtonsInMain: Boolean = false       // Show side-by-side Bet & Start Auto buttons in main screen
+    val dualBetButtonsInMain: Boolean = false,      // Show side-by-side Bet & Start Auto buttons in main screen
+    val targetProfitEnabled: Boolean = false,       // Display profit offset by -targetProfitAmount in all stats
+    val targetProfitAmount: Double = 0.0            // Target profit amount (shown as minus until earned)
 )
+
+/**
+ * Returns the Target Profit offset to subtract from displayed profit values in the active
+ * display unit (display currency when conversion is active, otherwise the active coin).
+ */
+fun MultiplierSettings.effectiveTargetProfitOffset(): Double =
+    if (targetProfitEnabled && targetProfitAmount.isFinite() && targetProfitAmount > 0.0) {
+        targetProfitAmount
+    } else {
+        0.0
+    }
+
+/**
+ * Returns a profit history series shifted by `-targetOffset` (and scaled by [displayScale]
+ * when converting coin profit values to the active display currency).
+ */
+fun adjustedProfitHistory(
+    rawHistory: List<Double>,
+    targetOffset: Double,
+    displayScale: Double = 1.0
+): List<Double> {
+    if (targetOffset == 0.0 && displayScale == 1.0) return rawHistory
+    if (rawHistory.isEmpty()) return listOf(-targetOffset)
+    return rawHistory.map { it * displayScale - targetOffset }
+}
 
 data class AutoBetConfig(
     val numberOfBets: Int = 0,                 // 0 = infinite
