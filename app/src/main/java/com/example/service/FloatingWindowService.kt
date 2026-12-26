@@ -717,7 +717,16 @@ class FloatingWindowService : Service() {
                         }
                     }
                 }
-                clipToOutline = true
+                clipToOutline = (width > 0 && height > 0)
+                addOnLayoutChangeListener { v, left, top, right, bottom, _, _, _, _ ->
+                    val hasSize = (right - left) > 0 && (bottom - top) > 0
+                    if (v.clipToOutline != hasSize) {
+                        v.clipToOutline = hasSize
+                    }
+                    if (hasSize) {
+                        v.invalidateOutline()
+                    }
+                }
             }
             // Reset logo bind caches before populating the newly inflated bubble
             lastLogoKey = ""
@@ -1238,7 +1247,11 @@ class FloatingWindowService : Service() {
         bubble.findViewById<ImageView>(R.id.mini_logo_image)?.apply {
             visibility = View.VISIBLE
             alpha = 1f
-            if (width > 0 && height > 0) invalidateOutline()
+            val hasSize = width > 0 && height > 0
+            if (clipToOutline != hasSize) {
+                clipToOutline = hasSize
+            }
+            if (hasSize) invalidateOutline()
             invalidate()
         }
         logoParams?.let { lp ->

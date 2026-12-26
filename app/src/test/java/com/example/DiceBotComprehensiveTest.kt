@@ -1295,6 +1295,82 @@ class DiceBotComprehensiveTest {
                 detachedUnexpectedly = true
             )
         )
+
+        // End-to-end Robolectric check: start FloatingWindowService with Target Profit enabled,
+        // dock to edge, pump main looper, push live AutoBet updates, and confirm logo stays visible.
+        org.robolectric.shadows.ShadowSettings.setCanDrawOverlays(true)
+        FloatingWindowService.updateState(
+            com.example.service.FloatingWindowState(
+                balanceText = "₹500.00",
+                compactBalanceText = "₹500.00",
+                betAmountText = "₹1.00",
+                profitText = "-₹100.00",
+                isPositive = false,
+                profitHistory = listOf(-100.0),
+                isAutoRunning = true
+            )
+        )
+        val controller = org.robolectric.Robolectric.buildService(FloatingWindowService::class.java)
+            .create()
+        val service = controller.get()
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+
+        val expandedField = FloatingWindowService::class.java.getDeclaredField("expandedView")
+        expandedField.isAccessible = true
+        val expandedView = expandedField.get(service) as android.view.View
+        expandedView.findViewById<android.view.View>(R.id.floating_btn_minimize).performClick()
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+
+        val logoField = FloatingWindowService::class.java.getDeclaredField("logoBubbleView")
+        logoField.isAccessible = true
+        val logoBubble = logoField.get(service) as? android.view.View
+        assertNotNull("Docked logo bubble must remain present after docking with Target Profit enabled", logoBubble)
+        assertEquals(android.view.View.VISIBLE, logoBubble!!.visibility)
+        assertEquals(1f, logoBubble.alpha, 0.001f)
+        val profitView = logoBubble.findViewById<android.widget.TextView>(R.id.mini_logo_bet_profit_text)
+        assertTrue(profitView.text.toString().contains("-₹100.00"))
+        val logoImg = logoBubble.findViewById<android.widget.ImageView>(R.id.mini_logo_image)
+        assertEquals(android.view.View.VISIBLE, logoImg.visibility)
+        assertEquals(1f, logoImg.alpha, 0.001f)
+
+        // Rapid AutoBet updates while docked with Target Profit crossing from negative to positive
+        FloatingWindowService.updateState(
+            com.example.service.FloatingWindowState(
+                balanceText = "₹540.00",
+                compactBalanceText = "₹540.00",
+                betAmountText = "₹2.00",
+                profitText = "-₹60.00",
+                isPositive = false,
+                wins = 2,
+                losses = 1,
+                profitHistory = listOf(-100.0, -60.0),
+                isAutoRunning = true
+            )
+        )
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+        assertTrue(logoField.get(service) === logoBubble)
+        assertEquals(android.view.View.VISIBLE, logoBubble.visibility)
+        assertTrue(profitView.text.toString().contains("-₹60.00"))
+
+        FloatingWindowService.updateState(
+            com.example.service.FloatingWindowState(
+                balanceText = "₹625.00",
+                compactBalanceText = "₹625.00",
+                betAmountText = "₹1.00",
+                profitText = "+₹25.00",
+                isPositive = true,
+                wins = 5,
+                losses = 1,
+                profitHistory = listOf(-100.0, -60.0, 25.0),
+                isAutoRunning = false
+            )
+        )
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+        assertTrue(logoField.get(service) === logoBubble)
+        assertEquals(android.view.View.VISIBLE, logoBubble.visibility)
+        assertTrue(profitView.text.toString().contains("+₹25.00"))
+
+        controller.destroy()
     }
 }
 
