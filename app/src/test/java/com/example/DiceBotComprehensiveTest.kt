@@ -1262,6 +1262,40 @@ class DiceBotComprehensiveTest {
         assertTrue(reloadedVm.uiState.value.settings.targetProfitEnabled)
         assertEquals(100.0, reloadedVm.uiState.value.settings.targetProfitAmount, 0.0001)
     }
+
+    @Test
+    fun testEdgeDockLogoRecoveryGuard() {
+        // Newly added logo bubble has isAttachedToWindow == false until the next traversal;
+        // it must NOT be torn down and recreated until an unexpected detach actually occurs.
+        assertFalse(
+            FloatingWindowService.shouldRecreateLogoBubble(
+                isDocked = true,
+                isSwitching = false,
+                detachedUnexpectedly = false
+            )
+        )
+        assertFalse(
+            FloatingWindowService.shouldRecreateLogoBubble(
+                isDocked = true,
+                isSwitching = true,
+                detachedUnexpectedly = true
+            )
+        )
+        assertFalse(
+            FloatingWindowService.shouldRecreateLogoBubble(
+                isDocked = false,
+                isSwitching = false,
+                detachedUnexpectedly = true
+            )
+        )
+        assertTrue(
+            FloatingWindowService.shouldRecreateLogoBubble(
+                isDocked = true,
+                isSwitching = false,
+                detachedUnexpectedly = true
+            )
+        )
+    }
 }
 
 

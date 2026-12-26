@@ -118,6 +118,9 @@ class FloatingWindowService : Service() {
     private var snapAnimator: ValueAnimator? = null
     private var betPulseAnimator: ValueAnimator? = null
     private var isDockedAsLogo: Boolean = false
+    private var isSwitchingLogoBubble: Boolean = false
+    private var logoDetachedUnexpectedly: Boolean = false
+    private var isLogoRecreatePosted: Boolean = false
     private var isEditingBet: Boolean = false
     private var lastGraphKey: String = ""
     private var lastGraphRenderMs: Long = 0L
@@ -196,7 +199,7 @@ class FloatingWindowService : Service() {
             switchToExpanded()
         } else if (isDockedAsLogo) {
             logoBubbleView?.let { bubble ->
-                if (!bubble.isAttachedToWindow) {
+                if (shouldRecreateLogoBubble(isDockedAsLogo, isSwitchingLogoBubble, logoDetachedUnexpectedly)) {
                     val dockRight = prefs.getBoolean(KEY_DOCK_RIGHT, true)
                     val savedY = prefs.getInt(KEY_POS_Y, (110f * density()).toInt())
                     switchToLogoBubble(dockOnRight = dockRight, targetY = savedY)
@@ -213,7 +216,7 @@ class FloatingWindowService : Service() {
         super.onConfigurationChanged(newConfig)
         val d = density()
         logoBubbleView?.let { bubble ->
-            if (!bubble.isAttachedToWindow) {
+            if (shouldRecreateLogoBubble(isDockedAsLogo, isSwitchingLogoBubble, logoDetachedUnexpectedly)) {
                 val dockRight = prefs.getBoolean(KEY_DOCK_RIGHT, true)
                 val savedY = prefs.getInt(KEY_POS_Y, (110f * d).toInt())
                 switchToLogoBubble(dockOnRight = dockRight, targetY = savedY)
@@ -322,7 +325,12 @@ class FloatingWindowService : Service() {
         root.findViewById<View>(R.id.floating_btn_minimize)?.setOnClickListener {
             exitBetEditMode(applyValue = false)
             val dockRight = (params.x + params.width / 2f) >= (screenWidth() / 2f)
-            switchToLogoBubble(dockOnRight = dockRight, targetY = params.y)
+            val targetY = params.y
+            root.post {
+                if (expandedView === root && !isDockedAsLogo) {
+                    switchToLogoBubble(dockOnRight = dockRight, targetY = targetY)
+                }
+            }
         }
         root.findViewById<View>(R.id.floating_btn_reset_stats)?.setOnClickListener {
             _actions.tryEmit(FloatingWindowAction.ResetStatsClick)
@@ -421,10 +429,16 @@ class FloatingWindowService : Service() {
                 density = d
             )
             if (dockSide != DockSide.NONE) {
-                switchToLogoBubble(
-                    dockOnRight = dockSide == DockSide.RIGHT,
-                    targetY = params.y
-                )
+                val dockRight = dockSide == DockSide.RIGHT
+                val targetY = params.y
+                root.post {
+                    if (expandedView === root && !isDockedAsLogo) {
+                        switchToLogoBubble(
+                            dockOnRight = dockRight,
+                            targetY = targetY
+                        )
+                    }
+                }
             } else {
                 val clampedX = params.x.coerceIn(0, (screenWidth() - params.width).coerceAtLeast(0))
                 val clampedY = params.y.coerceIn((24f * d).toInt(), (screenHeight() - (160f * d).toInt()).coerceAtLeast(24))
@@ -677,135 +691,193 @@ class FloatingWindowService : Service() {
 
     @SuppressLint("InflateParams", "ClickableViewAccessibility")
     private fun switchToLogoBubble(dockOnRight: Boolean, targetY: Int) {
-        exitBetEditMode(applyValue = false)
-        snapAnimator?.cancel()
-        removeAllViews()
-        isDockedAsLogo = true
+        if (isSwitchingLogoBubble) return
         val wm = windowManager ?: return
-        val d = density()
-        val edgeInset = (4f * d).toInt()
+        isSwitchingLogoBubble = true
+        try {
+            exitBetEditMode(applyValue = false)
+            snapAnimator?.cancel()
+            val prevExpanded = expandedView
+            val prevBubble = logoBubbleView
 
-        val view = LayoutInflater.from(this).inflate(R.layout.overlay_mini_pill, null)
-        // Clip the Stake S logo cleanly into a circle only once laid out (never 0x0!)
-        view.findViewById<ImageView>(R.id.mini_logo_image)?.apply {
-            visibility = View.VISIBLE
-            alpha = 1f
-            outlineProvider = object : ViewOutlineProvider() {
-                override fun getOutline(v: View, outline: Outline) {
-                    if (v.width > 0 && v.height > 0) {
-                        outline.setOval(0, 0, v.width, v.height)
-                    }
-                }
-            }
-            clipToOutline = true
-        }
-        // Populate visible stat lines BEFORE measuring so width/height match enabled info accurately
-        bindLogoBubble(view, _windowState.value)
-        view.measure(
-            View.MeasureSpec.makeMeasureSpec(screenWidth(), View.MeasureSpec.AT_MOST),
-            View.MeasureSpec.makeMeasureSpec(screenHeight(), View.MeasureSpec.AT_MOST)
-        )
-        val estW = view.measuredWidth.coerceAtLeast((48f * d).toInt())
-        val estH = view.measuredHeight.coerceAtLeast((48f * d).toInt())
-        val startX = if (dockOnRight) (screenWidth() - estW - edgeInset).coerceAtLeast(0) else edgeInset
-        val safeY = targetY.coerceIn((36f * d).toInt(), (screenHeight() - estH - (48f * d).toInt()).coerceAtLeast(36))
+            val d = density()
+            val edgeInset = (4f * d).toInt()
+            val sw = screenWidth().coerceAtLeast((100f * d).toInt())
+            val sh = screenHeight().coerceAtLeast((100f * d).toInt())
 
-        val miniBaseFlags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-            WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
-            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-            WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED
-        val miniFlags = if (_windowState.value.hideInScreenshots) {
-            miniBaseFlags or WindowManager.LayoutParams.FLAG_SECURE
-        } else {
-            miniBaseFlags
-        }
-        val params = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            overlayWindowType(),
-            miniFlags,
-            PixelFormat.TRANSLUCENT
-        ).apply {
-            gravity = Gravity.TOP or Gravity.START
-            x = startX
-            y = safeY
-            alpha = 1f
-        }
-        view.visibility = View.VISIBLE
-        view.alpha = 1f
-
-        prefs.edit()
-            .putBoolean(KEY_WAS_DOCKED, true)
-            .putBoolean(KEY_DOCK_RIGHT, dockOnRight)
-            .putInt(KEY_POS_Y, safeY)
-            .apply()
-
-        val touchSlop = ViewConfiguration.get(this).scaledTouchSlop.coerceAtLeast(8)
-        var initialX = 0
-        var initialY = 0
-        var downRawX = 0f
-        var downRawY = 0f
-        var moved = false
-
-        view.setOnTouchListener { _, ev ->
-            val currentW = view.width.takeIf { it > 0 } ?: estW
-            val currentH = view.height.takeIf { it > 0 } ?: estH
-            when (ev.actionMasked) {
-                MotionEvent.ACTION_DOWN -> {
-                    snapAnimator?.cancel()
-                    initialX = params.x
-                    initialY = params.y
-                    downRawX = ev.rawX
-                    downRawY = ev.rawY
-                    moved = false
-                    true
-                }
-                MotionEvent.ACTION_MOVE -> {
-                    val dx = (ev.rawX - downRawX).toInt()
-                    val dy = (ev.rawY - downRawY).toInt()
-                    if (!moved && hypot(dx.toDouble(), dy.toDouble()) > touchSlop) {
-                        moved = true
-                    }
-                    params.x = (initialX + dx).coerceIn(0, (screenWidth() - currentW).coerceAtLeast(0))
-                    params.y = (initialY + dy).coerceIn(
-                        (32f * d).toInt(),
-                        (screenHeight() - currentH - (32f * d).toInt()).coerceAtLeast(32)
-                    )
-                    runCatching { wm.updateViewLayout(view, params) }
-                    true
-                }
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    if (!moved) {
-                        switchToExpanded()
-                    } else {
-                        val snapRight = (params.x + currentW / 2f) >= (screenWidth() / 2f)
-                        val targetX = if (snapRight) {
-                            (screenWidth() - currentW - edgeInset).coerceAtLeast(0)
-                        } else {
-                            edgeInset
+            val view = LayoutInflater.from(this).inflate(R.layout.overlay_mini_pill, null)
+            // Clip the Stake S logo cleanly into a circle only once laid out (never 0x0!)
+            view.findViewById<ImageView>(R.id.mini_logo_image)?.apply {
+                visibility = View.VISIBLE
+                alpha = 1f
+                outlineProvider = object : ViewOutlineProvider() {
+                    override fun getOutline(v: View, outline: Outline) {
+                        if (v.width > 0 && v.height > 0) {
+                            outline.setOval(0, 0, v.width, v.height)
                         }
-                        prefs.edit()
-                            .putBoolean(KEY_DOCK_RIGHT, snapRight)
-                            .putInt(KEY_POS_Y, params.y)
-                            .apply()
-                        animateWindowX(view, params, targetX)
                     }
-                    true
                 }
-                else -> false
+                clipToOutline = true
             }
-        }
+            // Reset logo bind caches before populating the newly inflated bubble
+            lastLogoKey = ""
+            lastLogoCoinKey = ""
+            lastLogoMeasuredW = -1
+            lastLogoAnyVisible = null
 
-        logoBubbleView = view
-        logoParams = params
-        val attached = runCatching { wm.addView(view, params) }.isSuccess
-        if (!attached) {
-            logoBubbleView = null
-            logoParams = null
-            stopSelf()
-            return
+            val initialState = _windowState.value
+            // Populate visible stat lines BEFORE measuring so width/height match enabled info accurately
+            bindLogoBubble(view, initialState)
+            lastLogoKey = logoStateKey(initialState)
+            view.measure(
+                View.MeasureSpec.makeMeasureSpec(sw, View.MeasureSpec.AT_MOST),
+                View.MeasureSpec.makeMeasureSpec(sh, View.MeasureSpec.AT_MOST)
+            )
+            val estW = view.measuredWidth.coerceAtLeast((48f * d).toInt())
+            val estH = view.measuredHeight.coerceAtLeast((48f * d).toInt())
+            lastLogoMeasuredW = estW
+            val startX = if (dockOnRight) (sw - estW - edgeInset).coerceAtLeast(0) else edgeInset
+            val safeY = targetY.coerceIn((36f * d).toInt(), (sh - estH - (48f * d).toInt()).coerceAtLeast(36))
+
+            val miniBaseFlags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED
+            val miniFlags = if (initialState.hideInScreenshots) {
+                miniBaseFlags or WindowManager.LayoutParams.FLAG_SECURE
+            } else {
+                miniBaseFlags
+            }
+            val params = WindowManager.LayoutParams(
+                WindowManager.LayoutParams.WRAP_CONTENT,
+                WindowManager.LayoutParams.WRAP_CONTENT,
+                overlayWindowType(),
+                miniFlags,
+                PixelFormat.TRANSLUCENT
+            ).apply {
+                gravity = Gravity.TOP or Gravity.START
+                x = startX
+                y = safeY
+                alpha = 1f
+            }
+            view.visibility = View.VISIBLE
+            view.alpha = 1f
+
+            view.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+                override fun onViewAttachedToWindow(v: View) {
+                    if (v === logoBubbleView) {
+                        logoDetachedUnexpectedly = false
+                        v.post {
+                            if (logoBubbleView === v && isDockedAsLogo) {
+                                ensureLogoVisibleAndInBounds(v, forceRelayout = false)
+                            }
+                        }
+                    }
+                }
+
+                override fun onViewDetachedFromWindow(v: View) {
+                    if (v === logoBubbleView && isDockedAsLogo && !isSwitchingLogoBubble) {
+                        logoDetachedUnexpectedly = true
+                    }
+                }
+            })
+
+            val touchSlop = ViewConfiguration.get(this).scaledTouchSlop.coerceAtLeast(8)
+            var initialX = 0
+            var initialY = 0
+            var downRawX = 0f
+            var downRawY = 0f
+            var moved = false
+
+            view.setOnTouchListener { _, ev ->
+                val currentW = view.width.takeIf { it > 0 } ?: estW
+                val currentH = view.height.takeIf { it > 0 } ?: estH
+                when (ev.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> {
+                        snapAnimator?.cancel()
+                        initialX = params.x
+                        initialY = params.y
+                        downRawX = ev.rawX
+                        downRawY = ev.rawY
+                        moved = false
+                        true
+                    }
+                    MotionEvent.ACTION_MOVE -> {
+                        val dx = (ev.rawX - downRawX).toInt()
+                        val dy = (ev.rawY - downRawY).toInt()
+                        if (!moved && hypot(dx.toDouble(), dy.toDouble()) > touchSlop) {
+                            moved = true
+                        }
+                        params.x = (initialX + dx).coerceIn(0, (screenWidth() - currentW).coerceAtLeast(0))
+                        params.y = (initialY + dy).coerceIn(
+                            (32f * d).toInt(),
+                            (screenHeight() - currentH - (32f * d).toInt()).coerceAtLeast(32)
+                        )
+                        runCatching { wm.updateViewLayout(view, params) }
+                        true
+                    }
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                        if (!moved) {
+                            view.post {
+                                if (logoBubbleView === view && isDockedAsLogo) {
+                                    switchToExpanded()
+                                }
+                            }
+                        } else {
+                            val snapRight = (params.x + currentW / 2f) >= (screenWidth() / 2f)
+                            val targetX = if (snapRight) {
+                                (screenWidth() - currentW - edgeInset).coerceAtLeast(0)
+                            } else {
+                                edgeInset
+                            }
+                            prefs.edit()
+                                .putBoolean(KEY_DOCK_RIGHT, snapRight)
+                                .putInt(KEY_POS_Y, params.y)
+                                .apply()
+                            animateWindowX(view, params, targetX)
+                        }
+                        true
+                    }
+                    else -> false
+                }
+            }
+
+            // Add the new logo bubble BEFORE removing the expanded window so there is never a blank gap
+            val attached = runCatching { wm.addView(view, params) }.isSuccess
+            if (!attached) {
+                if (prevExpanded == null && prevBubble == null) {
+                    stopSelf()
+                }
+                return
+            }
+
+            isDockedAsLogo = true
+            logoDetachedUnexpectedly = false
+            isLogoRecreatePosted = false
+            logoBubbleView = view
+            logoParams = params
+            expandedView = null
+            expandedParams = null
+            clearExpandedCaches()
+
+            prevExpanded?.let { old -> runCatching { wm.removeView(old) } }
+            prevBubble?.let { old -> if (old !== view) runCatching { wm.removeView(old) } }
+
+            prefs.edit()
+                .putBoolean(KEY_WAS_DOCKED, true)
+                .putBoolean(KEY_DOCK_RIGHT, dockOnRight)
+                .putInt(KEY_POS_Y, safeY)
+                .apply()
+
+            // Re-verify position and visibility once attached & laid out on the next frame
+            view.post {
+                if (logoBubbleView === view && isDockedAsLogo) {
+                    ensureLogoVisibleAndInBounds(view, forceRelayout = false)
+                }
+            }
+        } finally {
+            isSwitchingLogoBubble = false
         }
-        bindState(_windowState.value)
     }
 
     private fun switchToExpanded() {
@@ -944,21 +1016,33 @@ class FloatingWindowService : Service() {
         }
     }
 
+    private fun logoStateKey(state: FloatingWindowState): String {
+        val isActive = state.isAutoRunning || state.isRolling
+        return "$isActive|${state.wins}|${state.losses}|${state.betAmountText}|${state.profitText}|${state.compactBalanceText}|${state.balanceCoinCode}|${state.showBalanceCoinLogo}|${state.iconShowWL}|${state.iconShowBetProfit}|${state.iconShowBalance}"
+    }
+
     private fun bindState(state: FloatingWindowState) {
         val profitColor = if (state.isPositive) Color.parseColor("#00E701") else Color.parseColor("#FF4B6B")
         val winBgColor = Color.parseColor("#00E701")
         val lossBgColor = Color.parseColor("#2F4553")
 
         logoBubbleView?.let { bubble ->
-            if (!bubble.isAttachedToWindow && isDockedAsLogo) {
-                val dockRight = prefs.getBoolean(KEY_DOCK_RIGHT, true)
-                val savedY = prefs.getInt(KEY_POS_Y, (110f * density()).toInt())
-                switchToLogoBubble(dockOnRight = dockRight, targetY = savedY)
+            if (shouldRecreateLogoBubble(isDockedAsLogo, isSwitchingLogoBubble, logoDetachedUnexpectedly)) {
+                if (!isLogoRecreatePosted) {
+                    isLogoRecreatePosted = true
+                    val dockRight = prefs.getBoolean(KEY_DOCK_RIGHT, true)
+                    val savedY = prefs.getInt(KEY_POS_Y, (110f * density()).toInt())
+                    scope.launch {
+                        isLogoRecreatePosted = false
+                        if (isDockedAsLogo && logoDetachedUnexpectedly) {
+                            switchToLogoBubble(dockOnRight = dockRight, targetY = savedY)
+                        }
+                    }
+                }
                 return
             }
             syncScreenshotFlag(bubble, logoParams, state.hideInScreenshots)
-            val isActive = state.isAutoRunning || state.isRolling
-            val logoKey = "$isActive|${state.wins}|${state.losses}|${state.betAmountText}|${state.profitText}|${state.compactBalanceText}|${state.balanceCoinCode}|${state.showBalanceCoinLogo}|${state.iconShowWL}|${state.iconShowBetProfit}|${state.iconShowBalance}"
+            val logoKey = logoStateKey(state)
             if (logoKey != lastLogoKey) {
                 val prevAny = lastLogoAnyVisible
                 lastLogoKey = logoKey
@@ -1240,7 +1324,7 @@ class FloatingWindowService : Service() {
         }
     }
 
-    private fun removeAllViews() {
+    private fun clearExpandedCaches() {
         betPulseAnimator?.cancel()
         betPulseAnimator = null
         pendingGraphJob?.cancel()
@@ -1248,17 +1332,31 @@ class FloatingWindowService : Service() {
         lastGraphKey = ""
         lastGraphRenderMs = 0L
         lastRollsKey = null
-        lastLogoKey = ""
-        lastLogoCoinKey = ""
         lastExpandedCoinKey = ""
-        lastLogoMeasuredW = -1
-        lastLogoAnyVisible = null
         for (i in rollBadgeDrawables.indices) rollBadgeDrawables[i] = null
-        val wm = windowManager
-        expandedView?.let { v -> runCatching { wm?.removeView(v) } }
-        logoBubbleView?.let { v -> runCatching { wm?.removeView(v) } }
-        expandedView = null
-        logoBubbleView = null
+    }
+
+    private fun removeAllViews() {
+        val prevSwitching = isSwitchingLogoBubble
+        isSwitchingLogoBubble = true
+        try {
+            clearExpandedCaches()
+            lastLogoKey = ""
+            lastLogoCoinKey = ""
+            lastLogoMeasuredW = -1
+            lastLogoAnyVisible = null
+            logoDetachedUnexpectedly = false
+            isLogoRecreatePosted = false
+            val wm = windowManager
+            expandedView?.let { v -> runCatching { wm?.removeView(v) } }
+            logoBubbleView?.let { v -> runCatching { wm?.removeView(v) } }
+            expandedView = null
+            logoBubbleView = null
+            expandedParams = null
+            logoParams = null
+        } finally {
+            isSwitchingLogoBubble = prevSwitching
+        }
     }
 
     companion object {
@@ -1282,6 +1380,12 @@ class FloatingWindowService : Service() {
 
         private val _actions = MutableSharedFlow<FloatingWindowAction>(extraBufferCapacity = 16)
         val actions: SharedFlow<FloatingWindowAction> = _actions.asSharedFlow()
+
+        internal fun shouldRecreateLogoBubble(
+            isDocked: Boolean,
+            isSwitching: Boolean,
+            detachedUnexpectedly: Boolean
+        ): Boolean = isDocked && !isSwitching && detachedUnexpectedly
 
         internal fun clampWindowWidth(rawWidthPx: Int, minWidthPx: Int, maxWidthPx: Int): Int {
             val safeMax = maxWidthPx.coerceAtLeast(minWidthPx)
